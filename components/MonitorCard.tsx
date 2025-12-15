@@ -17,6 +17,7 @@ const MonitorCard: React.FC<MonitorCardProps> = ({ task, onDelete, onToggle, onF
   const [isSending, setIsSending] = useState(false);
   
   const isChecking = task.status === 'checking';
+  const safeProducts = task.lastProducts || [];
 
   const formatTime = (ts: number | null) => {
     if (!ts) return 'Never';
@@ -31,12 +32,12 @@ const MonitorCard: React.FC<MonitorCardProps> = ({ task, onDelete, onToggle, onF
 
   // --- Filtering Logic (Name only) ---
   const filteredProducts = useMemo(() => {
-    if (!filterText) return task.lastProducts;
+    if (!filterText) return safeProducts;
     const lowerFilter = filterText.toLowerCase();
-    return task.lastProducts.filter(p => 
+    return safeProducts.filter(p => 
       p.name.toLowerCase().includes(lowerFilter)
     );
-  }, [task.lastProducts, filterText]);
+  }, [safeProducts, filterText]);
 
   // --- Selection Logic ---
   const toggleSelection = (productName: string) => {
@@ -178,7 +179,7 @@ const MonitorCard: React.FC<MonitorCardProps> = ({ task, onDelete, onToggle, onF
           >
             <div className="flex items-center gap-3">
               <div className="bg-slate-700 text-slate-200 px-3 py-1 rounded-full font-mono font-bold text-sm">
-                {task.lastProducts.length}
+                {safeProducts.length}
               </div>
               <span className="text-slate-300 text-lg font-medium group-hover:text-white transition-colors">Products Tracked</span>
               {hasChanges && (

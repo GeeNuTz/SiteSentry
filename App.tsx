@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { Activity, Plus, Smartphone, Shield, AlertTriangle, Settings, Eye, EyeOff } from 'lucide-react';
+import { Activity, Plus, Smartphone, Shield, AlertTriangle, Settings, Eye, EyeOff, MessageSquare } from 'lucide-react';
 import { MonitorTask, LogEntry, AddTaskFormData, Product, PriceChange, NotificationTemplates } from './types';
 import MonitorCard from './components/MonitorCard';
 import AddMonitorDialog from './components/AddMonitorDialog';
 import SettingsDialog from './components/SettingsDialog';
+import DirectMessageDialog from './components/DirectMessageDialog';
 import ActivityLog from './components/ActivityLog';
 import { fetchUrlContent } from './services/proxyService';
 import { extractProductsFromHtml } from './services/geminiService';
@@ -22,13 +23,30 @@ const DEFAULT_TEMPLATES: NotificationTemplates = {
 const App: React.FC = () => {
   // --- State ---
   const [tasks, setTasks] = useState<MonitorTask[]>(() => {
-    const saved = localStorage.getItem('sentry_tasks');
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem('sentry_tasks');
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      // Sanitize loaded tasks to ensure they have required array fields
+      return Array.isArray(parsed) ? parsed.map((t: any) => ({
+        ...t,
+        lastProducts: Array.isArray(t.lastProducts) ? t.lastProducts : [],
+        latestChanges: t.latestChanges || undefined
+      })) : [];
+    } catch (e) {
+      console.error("Failed to load tasks:", e);
+      return [];
+    }
   });
 
   const [logs, setLogs] = useState<LogEntry[]>(() => {
-    const saved = localStorage.getItem('sentry_logs');
-    return saved ? JSON.parse(saved) : [];
+    try {
+      const saved = localStorage.getItem('sentry_logs');
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      console.error("Failed to load logs:", e);
+      return [];
+    }
   });
 
   const [webhookUrl, setWebhookUrl] = useState<string>(() => {
@@ -36,13 +54,25 @@ const App: React.FC = () => {
   });
 
   const [templates, setTemplates] = useState<NotificationTemplates>(() => {
-    const saved = localStorage.getItem('sentry_templates');
-    return saved ? { ...DEFAULT_TEMPLATES, ...JSON.parse(saved) } : DEFAULT_TEMPLATES;
+    try {
+      const saved = localStorage.getItem('sentry_templates');
+      return saved ? { ...DEFAULT_TEMPLATES, ...JSON.parse(saved) } : DEFAULT_TEMPLATES;
+    } catch (e) {
+      return DEFAULT_TEMPLATES;
+    }
   });
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [permission, setPermission] = useState<NotificationPermission>(Notification.permission);
+  const [isDMDialogOpen, setIsDMDialogOpen] = useState(false);
+  
+  // Safe Notification permission init
+  const [permission, setPermission] = useState<NotificationPermission>(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'default';
+  });
   
   // Wake Lock State
   const [wakeLockActive, setWakeLockActive] = useState(false); 
@@ -133,6 +163,16 @@ const App: React.FC = () => {
     });
   };
 
+  // --- Logging Helper ---
+  const addLog = useCallback((entry: Omit<LogEntry, 'id' | 'timestamp'>) => {
+    const newLog: LogEntry = {
+      ...entry,
+      id: uuidv4(),
+      timestamp: Date.now(),
+    };
+    setLogs(prev => [newLog, ...prev]);
+  }, []);
+
   // --- Notification Helper ---
   const requestNotificationPermission = useCallback(async () => {
     if (!('Notification' in window)) return;
@@ -187,7 +227,26 @@ const App: React.FC = () => {
     } catch (e) {
       alert("Failed to send report.");
     }
-  }, [webhookUrl, sendWebhookNotification]);
+  }, [webhookUrl, sendWebhookNotification, addLog]);
+
+  const handleSendDM = useCallback(async (message: string) => {
+    if (!webhookUrl) {
+      alert("Please configure a Discord Webhook URL in settings first.");
+      return;
+    }
+    try {
+      await sendWebhookNotification("Direct Message", message);
+      addLog({
+        taskId: 'dm',
+        taskName: 'Direct Message',
+        message: 'Sent a direct message to Discord.',
+        type: 'info'
+      });
+    } catch (e) {
+      console.error(e);
+      alert("Failed to send message.");
+    }
+  }, [webhookUrl, sendWebhookNotification, addLog]);
 
   const handleTestNotification = useCallback(async () => {
     if (!webhookUrl) return;
@@ -203,16 +262,6 @@ const App: React.FC = () => {
     setWebhookUrl(url);
     setTemplates(newTemplates);
   };
-
-  // --- Logging Helper ---
-  const addLog = useCallback((entry: Omit<LogEntry, 'id' | 'timestamp'>) => {
-    const newLog: LogEntry = {
-      ...entry,
-      id: uuidv4(),
-      timestamp: Date.now(),
-    };
-    setLogs(prev => [newLog, ...prev]);
-  }, []);
 
   // --- Task Logic ---
   const addTask = (data: AddTaskFormData) => {
@@ -256,7 +305,8 @@ const App: React.FC = () => {
       const currentProducts = await extractProductsFromHtml(html, task.url);
 
       // 3. Compare
-      const prevMap = new Map(task.lastProducts.map(p => [p.name, p]));
+      const safeLastProducts = task.lastProducts || [];
+      const prevMap = new Map(safeLastProducts.map(p => [p.name, p]));
       const currMap = new Map(currentProducts.map(p => [p.name, p]));
 
       const added: Product[] = [];
@@ -281,7 +331,7 @@ const App: React.FC = () => {
       }
 
       // Detect Removed
-      for (const p of task.lastProducts) {
+      for (const p of safeLastProducts) {
         if (!currMap.has(p.name)) {
           removed.push(p);
         }
@@ -427,6 +477,15 @@ const App: React.FC = () => {
               {wakeLockActive ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
               <span className="text-sm font-semibold hidden md:inline">{wakeLockActive ? "Always On" : "Sleep Mode"}</span>
             </button>
+            
+            <button
+              onClick={() => setIsDMDialogOpen(true)}
+              className="p-3 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+              title="Send Discord Message"
+            >
+              <MessageSquare className="w-6 h-6" />
+            </button>
+
             <button
               onClick={() => setIsSettingsOpen(true)}
               className="p-3 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
@@ -503,7 +562,7 @@ const App: React.FC = () => {
         {/* Right Column: Activity Feed */}
         <div className="space-y-6">
           <h2 className="text-2xl font-bold text-white">Live Activity Log</h2>
-          <div className="bg-slate-900/50 rounded-xl border border-slate-800 h-[600px] overflow-y-auto p-4 custom-scrollbar">
+          <div className="bg-slate-900 rounded-xl border border-slate-800 h-[calc(100vh-140px)] min-h-[600px] overflow-y-auto p-4 custom-scrollbar sticky top-24">
             <ActivityLog logs={logs} />
           </div>
         </div>
@@ -522,6 +581,12 @@ const App: React.FC = () => {
         templates={templates}
         onSave={handleSaveSettings}
         onTest={handleTestNotification}
+      />
+
+      <DirectMessageDialog
+        isOpen={isDMDialogOpen}
+        onClose={() => setIsDMDialogOpen(false)}
+        onSend={handleSendDM}
       />
     </div>
   );

@@ -38,6 +38,22 @@ In the Command Prompt, type:
 `npm run dev`
 It will show a local address (e.g., http://localhost:5173). Open this address in your web browser (Chrome or Edge recommended).
 
+## How to Update to a New Version
+
+If you receive a new version of the code, follow these steps to update without losing your settings:
+
+1.  **Stop the App**: Press `Ctrl + C` in your terminal window.
+2.  **Backup**: Create a copy of your project folder just in case.
+3.  **Replace Files**: Copy the new files and paste them into your project folder, replacing the old ones.
+    *   **CRITICAL**: Do NOT delete or overwrite your `.env` file. It contains your API key.
+4.  **Update Libraries**: Run `npm install` in the terminal to ensure all new tools are installed.
+5.  **Restart**: Run `npm run dev` to start the new version.
+
+## Data Persistence Note
+Your monitors and logs are saved in your **Browser's Local Storage**, not in the project folder.
+*   Updating the files will **NOT** delete your monitors.
+*   Clearing your browser history/cookies **WILL** delete your monitors.
+
 ## How to Install as a Standalone App (Windows & Android)
 
 You do not need to build complex executable files to have a standalone app experience. This project is a Progressive Web App (PWA).

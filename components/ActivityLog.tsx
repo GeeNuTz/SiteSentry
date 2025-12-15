@@ -27,7 +27,7 @@ const ActivityLog: React.FC<ActivityLogProps> = ({ logs }) => {
   return (
     <div className="space-y-4">
       {logs.map((log) => (
-        <div key={log.id} className="bg-slate-800/50 border border-slate-700/50 rounded-lg p-4 text-sm animate-fade-in">
+        <div key={log.id} className="bg-slate-800 border border-slate-700/50 rounded-lg p-4 text-sm animate-fade-in">
           <div className="flex items-start gap-3">
             <div className="mt-1 flex-shrink-0">{getIcon(log.type)}</div>
             <div className="flex-1">
