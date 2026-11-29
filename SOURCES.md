@@ -10,3 +10,16 @@
 | 6 | measured | `npm test` in `watcher/` | 14/14 pass (extraction and diff behaviour) |
 
 The "why" in `README.md` (proxies leaking URLs, tab-open monitoring) is read from rows 1 and 5, not assumed.
+
+## Inhale — full read, 2026-11-29
+
+| # | Type | Source (file:line) | Finding |
+|---|---|---|---|
+| 7 | source code | `app/App.tsx:27-63` | state in `localStorage`: `sentry_tasks`, `sentry_logs`, `sentry_templates`, `sentry_webhook` |
+| 8 | source code | `app/App.tsx:70-151` | notifications rely on the browser `Notification` API plus a **Wake Lock** — the tab must stay open and the screen awake |
+| 9 | source code | `app/services/geminiService.ts:5,33` | `process.env.API_KEY` in a browser bundle, model `gemini-2.5-flash`, JSON-schema response — needs a key the shipped app does not have |
+| 10 | source code | `app/services/proxyService.ts` | four public CORS proxies — the reason the watcher was rewritten to fetch directly |
+| 11 | measured | `bot` integration, 2026-11-29 | the same extract/diff engine now runs inside the bot: add → baseline → change → alert |
+
+**Verdict:** the watcher engine is the usable part and now lives inside the bot; the AI Studio app is a
+config UI that cannot monitor on its own.
