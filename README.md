@@ -1,72 +1,82 @@
-# SiteSentry AI
+# SiteSentry
 
-Monitor e-commerce sites for changes using AI. Get notifications on your phone or computer when products are added, removed, or prices change.
+Watch shop pages for **new products, removed products and price changes** — and get told on your
+phone. Two parts:
 
-## Phone Notifications
+```
+sitesentry/
+├── watcher/   the engine: Node, no dependencies, runs headless on a schedule
+└── app/       the config UI (AI Studio React app) — rebranded, kept for editing monitors
+```
 
-To get notifications on your phone:
-1.  Open the App Settings.
-2.  Follow the instructions to add a **Discord Webhook URL**.
-3.  Install the **Discord App** on your Android or iOS device.
-4.  You will receive push notifications from Discord whenever SiteSentry detects a change.
+The engine is the watcher. The web app was the whole product before, which is why it never actually
+notified anyone: it only ran while the tab was open, kept state in `localStorage`, and fetched every
+page through **four public CORS proxies**.
 
-## How to Run on Windows (Source Code Method)
+## Why the rewrite
 
-You can run this application on your Windows computer by downloading the source code and using Node.js.
+| Before | Now |
+|---|---|
+| Monitoring only while the browser tab is open | `node index.mjs watch` runs unattended (systemd / cron / container) |
+| Every fetch relayed through `corsproxy.io`, allorigins, codetabs, thingproxy | direct `fetch` — the URL list leaves the machine only as the request itself |
+| Products parsed by an LLM call per check | deterministic extraction: **JSON-LD → product meta → anchor heuristic**, with the winning strategy reported |
+| "Notification" = Discord webhook from the page | Telegram message to your chat, with a per-change summary |
+| State in `localStorage` | `state.json` (mode 600) |
+| No tests | 14 unit tests + an end-to-end run against a live HTTP server |
 
-**Step 1: Install Node.js**
-Download and install the latest "LTS" version of Node.js from the official Node.js website.
+## Use it
 
-**Step 2: Prepare the Folder**
-Create a new folder on your computer (e.g., in Documents/SiteSentry). Place all the project files into this folder.
+```sh
+cd watcher
+cp ../.env.example .env        # bot token + chat id
+npm test                       # 14 checks
+node index.mjs add https://shop.example/collection "Example Shop" 30
+node index.mjs check           # one pass; first run records a baseline
+node index.mjs watch           # keep running
+node index.mjs list            # what is tracked and when it was last checked
+node index.mjs test-notify     # confirm delivery
+```
 
-**Step 3: Install Dependencies**
-Open your "Command Prompt" or "PowerShell".
-Navigate to your folder using the `cd` command:
-`cd Documents\SiteSentry`
-Run the following command to download the necessary libraries:
-`npm install`
+First run per monitor is a **baseline**: it stores what is there and stays quiet. Changes are reported
+from the second run on — no "12 new products" spam on setup.
 
-**Step 4: Add your API Key**
-Create a file named `.env` in the folder.
-Open it with Notepad and paste your Google Gemini API key like this:
-`API_KEY=your_key_here`
-Save the file.
+Message shape:
 
-**Step 5: Run the App**
-In the Command Prompt, type:
-`npm run dev`
-It will show a local address (e.g., http://localhost:5173). Open this address in your web browser (Chrome or Edge recommended).
+```
+Example Shop
+🆕 1 new
+  + Steam Deck Dock — 89,00 €
+💸 1 price change(s)
+  ↓ Steam Deck: 549,00 € → 499,00 €
+```
 
-## How to Update to a New Version
+## Extraction order
 
-If you receive a new version of the code, follow these steps to update without losing your settings:
+1. **JSON-LD** (`schema.org/Product`, `ItemList`, `Offer` incl. `priceSpecification`) — what real shops
+   publish for search engines. Most reliable.
+2. **Product meta** (`og:title` + `product:price:amount`) — single-product pages.
+3. **Anchor heuristic** — any link whose text carries a price; conservative, and it says so.
 
-1.  **Stop the App**: Press `Ctrl + C` in your terminal window.
-2.  **Backup**: Create a copy of your project folder just in case.
-3.  **Replace Files**: Copy the new files and paste them into your project folder, replacing the old ones.
-    *   **CRITICAL**: Do NOT delete or overwrite your `.env` file. It contains your API key.
-4.  **Update Libraries**: Run `npm install` in the terminal to ensure all new tools are installed.
-5.  **Restart**: Run `npm run dev` to start the new version.
+`node index.mjs check` prints which strategy won (`via json-ld` / `meta` / `anchor`). If a monitor
+starts reporting `via anchor` where it used to be `json-ld`, the page changed — visible instead of silent.
 
-## Data Persistence Note
-Your monitors and logs are saved in your **Browser's Local Storage**, not in the project folder.
-*   Updating the files will **NOT** delete your monitors.
-*   Clearing your browser history/cookies **WILL** delete your monitors.
+## Notifications
 
-## How to Install as a Standalone App (Windows & Android)
+Telegram, using the same bot as Madame Haze (`SITESENTRY_BOT_TOKEN`, `SITESENTRY_CHAT_ID`). Anything
+that can POST works too — the call is a single `sendMessage`.
 
-You do not need to build complex executable files to have a standalone app experience. This project is a Progressive Web App (PWA).
+## The app
 
-**On Windows:**
-1.  Follow the "How to Run" steps above to start the server.
-2.  Open the app in **Google Chrome** or **Microsoft Edge**.
-3.  Look for an "Install" icon in the address bar (usually on the right side), OR click the three-dot menu -> "Save and Share" -> "Install SiteSentry AI".
-4.  This will create a desktop shortcut and launch the app in its own standalone window, behaving exactly like a native Windows application.
+```sh
+cd app && npm install && npm run dev     # needs GEMINI_API_KEY in .env.local
+```
 
-**On Android:**
-1.  Ensure your computer and Android phone are on the same Wi-Fi.
-2.  Find your computer's local IP address (run `ipconfig` in Command Prompt).
-3.  On your Android phone, open Chrome and visit `http://YOUR_COMPUTER_IP:5173`.
-4.  Tap the three-dot menu in Chrome -> "Add to Home Screen" or "Install App".
-5.  This installs SiteSentry AI as a standalone app on your phone. Note: The computer must stay on for the monitoring to work.
+Rebranded from "SiteSentry AI" to **SiteSentry**. It remains useful for editing monitors and for the
+AI-assisted "what changed" view, but the watcher does not depend on it.
+
+## Limits, stated plainly
+
+- JavaScript-rendered shops (client-side product grids) return no products to a plain fetch — the
+  watcher will say `no products found (strategy: none)` rather than pretend.
+- Bot-protected pages (Cloudflare challenges) will fail the same way.
+- No per-item stock/availability tracking yet; only name and price.

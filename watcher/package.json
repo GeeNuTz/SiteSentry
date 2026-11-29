@@ -1,0 +1,14 @@
+{
+  "name": "sitesentry-watcher",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless site-change monitor with Telegram notifications",
+  "scripts": {
+    "check": "node --check index.mjs && node --check extract.mjs && node --check diff.mjs",
+    "test": "node --test test/",
+    "start": "node index.mjs watch",
+    "once": "node index.mjs check"
+  },
+  "engines": { "node": ">=20" }
+}
