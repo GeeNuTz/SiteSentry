@@ -196,7 +196,7 @@ const App: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content: `**${title}**\n${body}`,
-          username: "SiteSentry AI"
+          username: "SiteSentry"
         })
       });
     } catch (e) {
@@ -251,7 +251,7 @@ const App: React.FC = () => {
   const handleTestNotification = useCallback(async () => {
     if (!webhookUrl) return;
     try {
-      await sendWebhookNotification("Test Notification", "This is a test message from SiteSentry AI. Your webhook is working!");
+      await sendWebhookNotification("Test Notification", "This is a test message from SiteSentry. Your webhook is working!");
       alert("Test notification sent! Check your Discord.");
     } catch (e) {
       alert("Failed to send test notification.");
@@ -461,7 +461,7 @@ const App: React.FC = () => {
               <Shield className="w-8 h-8 text-white" />
             </div>
             <div>
-              <h1 className="text-3xl font-bold text-white tracking-tight hidden md:block">SiteSentry AI</h1>
+              <h1 className="text-3xl font-bold text-white tracking-tight hidden md:block">SiteSentry</h1>
               <h1 className="text-xl font-bold text-white tracking-tight md:hidden">SiteSentry</h1>
               <p className="text-base text-slate-400 hidden md:block">Intelligent E-commerce Monitor</p>
             </div>

@@ -1,5 +1,5 @@
 {
-  "name": "SiteSentry AI",
-  "description": "Monitor e-commerce sites for changes using AI. Get notifications when products are added, removed, or prices change.",
+  "name": "SiteSentry",
+  "description": "Monitor shop pages for new products, removals and price changes; the watcher notifies your phone.",
   "requestFramePermissions": []
 }
