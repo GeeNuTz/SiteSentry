@@ -1,0 +1,27 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check the watcher
+        run: for f in watcher/*.mjs; do node --check "$f"; done
+      - name: Validate JSON fixtures
+        run: |
+          set -e
+          for f in $(find . -name '*.json' -not -path './node_modules/*'); do
+            node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))" || { echo "invalid: $f"; exit 1; }
+          done
+      - name: Refuse committed credentials
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$|(^|/)\.auth\.json$'; then
+            echo "::error::a credentials file is tracked"; exit 1
+          fi
