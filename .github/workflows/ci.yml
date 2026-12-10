@@ -15,9 +15,10 @@ jobs:
       - name: Syntax check the watcher
         run: for f in watcher/*.mjs; do node --check "$f"; done
       - name: Validate JSON fixtures
+        # tsconfig*.json is JSONC by design (comments, trailing commas) and is not parsed here.
         run: |
           set -e
-          for f in $(find . -name '*.json' -not -path './node_modules/*'); do
+          for f in $(find . -name '*.json' -not -path './node_modules/*' -not -name 'tsconfig*.json'); do
             node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))" || { echo "invalid: $f"; exit 1; }
           done
       - name: Refuse committed credentials
