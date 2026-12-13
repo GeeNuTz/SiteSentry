@@ -44,6 +44,19 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (TOKEN && req.headers['x-sitesentry-token'] !== TOKEN) return json(res, 401, { error: 'token required' });
 
+  if (url.pathname === '/manifest.webmanifest') {
+    res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(MANIFEST));
+  }
+  if (url.pathname === '/sw.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
+    return res.end(SW);
+  }
+  if (url.pathname === '/icon.svg') {
+    res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' });
+    return res.end(ICON);
+  }
+
   if (url.pathname === '/' && req.method === 'GET') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
     return res.end(PAGE);
@@ -101,8 +114,31 @@ const server = http.createServer(async (req, res) => {
   return json(res, 404, { error: 'not found' });
 });
 
+const MANIFEST = {
+  name: 'SiteSentry',
+  short_name: 'Sentry',
+  description: 'Watch shops for new items, sizes and stock.',
+  start_url: '/',
+  scope: '/',
+  display: 'standalone',
+  background_color: '#0b0f19',
+  theme_color: '#0b0f19',
+  icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+};
+
+const SW = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+// The app is a live dashboard: never serve a cached API response, only keep the shell usable offline.
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (url.pathname.startsWith('/api/')) return;
+  event.respondWith(fetch(event.request).catch(() => caches.match(event.request)));
+});`;
+
+const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b0f19"/><circle cx="32" cy="32" r="16" fill="none" stroke="#7289da" stroke-width="3"/><circle cx="32" cy="32" r="5" fill="#54b689"/><path d="M32 8v8M32 48v8M8 32h8M48 32h8" stroke="#7289da" stroke-width="3" stroke-linecap="round"/></svg>`;
+
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SiteSentry</title>
+<title>SiteSentry</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg"><meta name="theme-color" content="#0b0f19">
 <style>
 :root{--bg:#0b0f19;--panel:#141a26;--line:#232c3d;--text:#e6ebf5;--muted:#8b93b0;--brand:#7289da}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
@@ -200,8 +236,18 @@ async function check(id, refresh) {
 async function del(id) { if (!confirm('remove ' + id + '?')) return; await api('/api/sites/' + id, { method: 'DELETE' }); await load(); }
 function setMsg(t, bad) { const el = document.getElementById('msg'); el.textContent = t; el.className = bad ? 'err' : 'muted'; }
 load();
-</script></body></html>`;
+</script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});</script>
+</body></html>`;
 
 server.listen(PORT, HOST, () => {
-  console.log(`SiteSentry dashboard: http://${HOST}:${PORT}${TOKEN ? ' (token required)' : ''}`);
+  const shown = HOST === '0.0.0.0' ? '127.0.0.1' : HOST;
+  const link = `http://${shown}:${PORT}${TOKEN ? '/?token=' : ''}`;
+  console.log(`SiteSentry dashboard: ${link}${TOKEN ? ' (token required)' : ''}`);
+  if (process.argv.includes('--open')) {
+    const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+    import('node:child_process').then(({ spawn }) => {
+      try { spawn(opener, [link], { detached: true, stdio: 'ignore', shell: process.platform === 'win32' }).unref(); } catch {}
+    });
+  }
 });

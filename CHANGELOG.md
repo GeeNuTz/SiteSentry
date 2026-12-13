@@ -66,3 +66,21 @@ node cli.mjs discover <url>
 
 - `watcher/index.mjs` (the old CLI) is kept for reference until the dashboard is rewired; new work goes through
   `cli.mjs`.
+
+## [0.4.0] - 2026-12-13
+
+### 🚀 Double-click to run, and it installs on a phone
+
+- **`start.sh`** (Linux) and **`start.bat`** (Windows): double-click, it starts the server and opens the browser.
+  Missing Node? It says so instead of flashing a console and closing.
+- **`SiteSentry.desktop`** for a Linux application menu entry.
+- **`node serve.mjs --open`** opens the browser itself; `--open` is what the launchers use.
+- **Installable / home-screen**: `/manifest.webmanifest`, `/icon.svg` and a service worker that keeps the shell
+  usable offline but never caches `/api/` (a stale dashboard is worse than none).
+
+### 📝 Notes
+
+- Full PWA *install* (Chrome's "Install app") needs HTTPS or `localhost`. Over plain `http://192.168.x.x` the
+  browser still offers **Add to Home screen** as a shortcut — same view, no service worker.
+- No installer binary yet. `--open` + the two scripts are what "double-clickable" means today; a packaged binary
+  (Node SEA or Electron) is in the TODO if it needs to run without Node installed.
