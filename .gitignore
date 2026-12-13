@@ -5,3 +5,4 @@ watcher/state.json
 watcher/monitors.json
 dist/
 *.log
+watcher/data/
