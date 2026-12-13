@@ -1,0 +1,262 @@
+{
+  "sites": [
+    {
+      "id": "leaf-gold",
+      "url": "https://www.leafgold.fr/achat-thca-fleurs-thca.html",
+      "name": "Leaf Gold",
+      "shortcut": "leaf",
+      "deep": true,
+      "auth": null,
+      "intervalMinutes": 300,
+      "enabled": true,
+      "chatId": null,
+      "lastChecked": 1797121011428,
+      "count": 14,
+      "error": null,
+      "products": [
+        {
+          "name": "BLACK BANANA",
+          "price": "55,55 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/black-banana-top-shelf-thca-france.html",
+          "variants": [
+            {
+              "label": "3.5 G",
+              "price": "55,55 €",
+              "soldOut": false
+            },
+            {
+              "label": "10 G",
+              "price": "150,00 €",
+              "soldOut": false
+            },
+            {
+              "label": "50 G",
+              "price": "600,00 €",
+              "soldOut": false
+            },
+            {
+              "label": "100 G 1",
+              "price": "000,00 €",
+              "soldOut": false
+            }
+          ],
+          "variantsAt": 1797121003425,
+          "facets": [
+            "Top Shelf"
+          ],
+          "stock": null
+        },
+        {
+          "name": "PAPAYA PUNCH",
+          "price": "55,00 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/papaya-punch-top-shelf-thca-france.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Top Shelf"
+          ]
+        },
+        {
+          "name": "CANDY FUMEZ",
+          "price": "55,00 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/candy-fumez-top-shelf-thca-france.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Top Shelf"
+          ]
+        },
+        {
+          "name": "CANDY RUNTZ",
+          "price": "55,55 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/candy-runtz-top-shelf-thca.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Top Shelf"
+          ]
+        },
+        {
+          "name": "BLOCKBERRY",
+          "price": "55,55 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/blockberry-thca.html",
+          "variants": null,
+          "variantsAt": 0
+        },
+        {
+          "name": "ZANG BANGER",
+          "price": "55,55 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/zang-banger-top-shelf-thca.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Top Shelf"
+          ]
+        },
+        {
+          "name": "TIRAMISU WHITE",
+          "price": "55,55 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/tiramisu-white-top-shelf-thca.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Top Shelf"
+          ]
+        },
+        {
+          "name": "SMALL BUD BLUE NERDS",
+          "price": "120,00 €",
+          "weight": "10 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/blue-nerds-thca-aaaa.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "AAAA+",
+            "Small Bud"
+          ]
+        },
+        {
+          "name": "SMALL BUD TIRAMISU WHITE",
+          "price": "120,00 €",
+          "weight": "10 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/tiramisu-white-top-shelf-thca.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Top Shelf",
+            "Small Bud"
+          ]
+        },
+        {
+          "name": "SMALL BUD RAINBOW RUNTZ",
+          "price": "120,00 €",
+          "weight": "10 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/small-bud-rainbow-runtz-thca-aaaa.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "AAAA+",
+            "Small Bud"
+          ]
+        },
+        {
+          "name": "SMALL BUD GELATO 33",
+          "price": "120,00 €",
+          "weight": "10 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/gelato-33-thca.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Small Bud"
+          ]
+        },
+        {
+          "name": "SMALL BUD ICE CREAM X SHERBANGER",
+          "price": "120,00 €",
+          "weight": "10 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/ice-cream-x-sherbanger-thca-aaaa.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "AAAA+",
+            "Small Bud"
+          ]
+        },
+        {
+          "name": "SOUR GRAPE",
+          "price": "55,55 €",
+          "weight": "3,5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/sour-grape-thca-aaaa.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "AAAA+"
+          ]
+        },
+        {
+          "name": "LAMBO HASH USA",
+          "price": "105,00 €",
+          "weight": "5 g",
+          "url": "https://www.leafgold.fr/fleurs-thca/lambo-hash-thca-usa.html",
+          "variants": null,
+          "variantsAt": 0,
+          "facets": [
+            "Hash"
+          ]
+        }
+      ],
+      "facet": null,
+      "lastDiff": {
+        "added": [
+          {
+            "name": "BLACK BANANA",
+            "price": "55,55 €"
+          },
+          {
+            "name": "PAPAYA PUNCH",
+            "price": "55,00 €"
+          },
+          {
+            "name": "CANDY FUMEZ",
+            "price": "55,00 €"
+          },
+          {
+            "name": "CANDY RUNTZ",
+            "price": "55,55 €"
+          },
+          {
+            "name": "BLOCKBERRY",
+            "price": "55,55 €"
+          },
+          {
+            "name": "ZANG BANGER",
+            "price": "55,55 €"
+          },
+          {
+            "name": "TIRAMISU WHITE",
+            "price": "55,55 €"
+          },
+          {
+            "name": "SMALL BUD BLUE NERDS",
+            "price": "120,00 €"
+          },
+          {
+            "name": "SMALL BUD TIRAMISU WHITE",
+            "price": "120,00 €"
+          },
+          {
+            "name": "SMALL BUD RAINBOW RUNTZ",
+            "price": "120,00 €"
+          },
+          {
+            "name": "SMALL BUD GELATO 33",
+            "price": "120,00 €"
+          },
+          {
+            "name": "SMALL BUD ICE CREAM X SHERBANGER",
+            "price": "120,00 €"
+          },
+          {
+            "name": "SOUR GRAPE",
+            "price": "55,55 €"
+          },
+          {
+            "name": "LAMBO HASH USA",
+            "price": "105,00 €"
+          }
+        ],
+        "removed": [],
+        "updated": []
+      },
+      "lastChange": 0,
+      "via": "card"
+    }
+  ]
+}

@@ -1,14 +1,15 @@
 {
   "name": "sitesentry-watcher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Standalone site-change monitor: the engine that used to live in the bot",
+  "description": "Standalone site-change monitor with its own dashboard (no bot, no build step)",
   "scripts": {
-    "check": "node --check cli.mjs && node --check lib/sites.mjs",
+    "check": "node --check serve.mjs && node --check cli.mjs && node --check lib/sites.mjs",
     "test": "node test/engine.mjs",
     "start": "node cli.mjs check",
-    "list": "node cli.mjs list"
+    "list": "node cli.mjs list",
+    "serve": "node serve.mjs"
   },
   "engines": {
     "node": ">=20"
