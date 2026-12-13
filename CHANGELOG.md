@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.1] - 2026-12-13
+
+### 🐛 Two buttons slipped the tooltip pass
+
+`check` and `sizes` are inside a template literal, so the first replacement missed them. They now carry the same
+hover text as the rest.
+
 ## [1.4.0] - 2026-12-13
 
 ### 🚀 Every control says what it does

@@ -194,8 +194,8 @@ async function load() {
         \${(p.variants || []).map((v) => '<span class="v' + (v.soldOut ? ' soldout' : '') + '"><b>' + esc(v.label) + '</b>' + esc(v.price) + '</span>').join('') || '<span class="v"><b>price</b>' + esc(p.price || '—') + '</span>'}
       </div>\`).join('')}
       <div style="margin-top:8px;display:flex;gap:6px">
-        <button class="ghost" onclick="check('\${esc(s.id)}', false)">check</button>
-        <button class="ghost" onclick="check('\${esc(s.id)}', true)">sizes</button>
+        <button class="ghost" onclick="check('\${esc(s.id)}', false)" title="read the page now, using the cached size ladders">check</button>
+        <button class="ghost" onclick="check('\${esc(s.id)}', true)" title="re-read every product page for sizes and stock, ignoring the 6 h cache">sizes</button>
         <button class="ghost" onclick="del('\${esc(s.id)}')">remove</button>
       </div>
     </div>\`).join('') : '<span class="muted">nothing tracked yet</span>';
