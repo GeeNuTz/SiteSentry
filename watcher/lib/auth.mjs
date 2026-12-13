@@ -9,7 +9,9 @@ import fs from 'node:fs';
 import { netFetch } from './net.mjs';
 import path from 'node:path';
 
-const AUTH_FILE = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '.auth.json');
+// `import.meta.url` pathname is '/C:/Users/Gee%20N/…' on Windows: fileURLToPath decodes it properly.
+import { fileURLToPath } from 'node:url';
+const AUTH_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.auth.json');
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 const jars = new Map();   // host -> { cookie, at }

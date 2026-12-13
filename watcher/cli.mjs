@@ -4,12 +4,14 @@
 //   node cli.mjs list
 //   node cli.mjs add <url> [name] [minutes]
 //   node cli.mjs check [--id X] [--refresh]
+//   node cli.mjs watch [--every 60] [--once]
 //   node cli.mjs discover <url>
 //
 // State lives in data/sites.json next to this file. No Telegram, no bot, no dashboard required.
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Sites from './lib/sites.mjs';
+import { notify, channels } from './lib/notify.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE = join(HERE, 'data', 'sites.json');
@@ -49,7 +51,29 @@ if (cmd === 'discover') {
   process.exit(0);
 }
 
-if (cmd === 'check') {
+if (cmd === 'watch') {
+  // The headless loop. One site at a time; alerts go through lib/notify.mjs.
+  const every = Number(flag('every')) || 60;
+  const once = argv.includes('--once');
+  console.log(`watching every ${every}s · alerts: ${channels().join(', ') || 'none configured'}`);
+  const tick = async () => {
+    const data = load();
+    for (const site of Sites.dueSites(data)) {
+      try {
+        const result = await Sites.checkSite(site, { allSites: data.sites });
+        save(data);
+        if (result.changed) {
+          const msg = Sites.changeMessage(site, result);
+          if (msg && channels().length) await notify(msg);
+          if (msg) console.log(msg);
+        }
+      } catch (e) { console.error(`${site.id}: ${e.message}`); }
+    }
+  };
+  await tick();
+  if (!once) setInterval(() => { tick().catch((e) => console.error(e.message)); }, every * 1000);
+  else process.exit(0);
+} else if (cmd === 'check') {
   const data = load();
   const id = flag('id');
   const targets = id ? data.sites.filter((s) => s.id === id) : data.sites.filter((s) => s.enabled !== false);
@@ -72,5 +96,5 @@ if (cmd === 'check') {
   process.exit(0);
 }
 
-console.error('usage: node cli.mjs list|add|check|discover');
+console.error('usage: node cli.mjs list|add|check|watch|discover');
 process.exit(2);

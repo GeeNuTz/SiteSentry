@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Sites from './lib/sites.mjs';
+import { notify, channels } from './lib/notify.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FILE = join(HERE, 'data', 'sites.json');
@@ -20,6 +21,49 @@ const TOKEN = process.env.SITESENTRY_TOKEN || '';
 
 const load = () => { try { return Sites.loadSites(FILE); } catch { return { sites: [] }; } };
 const save = (data) => { mkdirSync(dirname(FILE), { recursive: true }); Sites.saveSites(FILE, data); };
+
+// A check takes seconds; the user may add or delete another site meanwhile. Saving the whole snapshot
+// afterwards undid those edits. Re-read and replace only the site this check owned.
+function saveOne(site) {
+  try {
+    const fresh = load();
+    const i = fresh.sites.findIndex((x) => x.id === site.id);
+    if (i === -1) return;                       // deleted while we were checking: leave it deleted
+    fresh.sites[i] = site;
+    save(fresh);
+  } catch { save({ sites: [site] }); }
+}
+// The watch loop. Without it the standalone app only checks when you press a button, which is not a
+// watcher. One site at a time, never in parallel: a burst is what earns a rate limit.
+const WATCH_MS = Number(process.env.SITESENTRY_WATCH_MS) || 60000;
+let watching = false;
+
+async function watchOnce() {
+  if (watching) return;
+  watching = true;
+  try {
+    const data = load();
+    const due = Sites.dueSites(data);
+    for (const site of due) {
+      try {
+        const result = await Sites.checkSite(site, { allSites: data.sites });
+        saveOne(site);
+        if (result.changed) {
+          const msg = Sites.changeMessage(site, result);
+          if (msg) {
+            try { await notify(msg); } catch (e) { console.error('notify failed:', e.message); }
+          }
+        }
+      } catch (e) {
+        site.error = String(e.message || e);
+        site.lastChecked = Date.now();
+        site.retryAt = Date.now() + 10 * 60000;
+        saveOne(site);
+      }
+    }
+  } finally { watching = false; }
+}
+
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
 const body = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { resolve(JSON.parse(b || '{}')); } catch { resolve({}); } }); });
 
@@ -99,7 +143,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       try {
         const result = await Sites.checkSite(site, b.refresh ? { refreshVariants: true, perRun: 10 } : {});
-        save(data);
+        saveOne(site);
         return json(res, 200, { ok: true, via: result.via, count: result.count, changed: result.changed, message: Sites.changeMessage(site, result) });
       } catch (e) {
         site.error = String(e.message || e);
@@ -241,9 +285,16 @@ load();
 </body></html>`;
 
 server.listen(PORT, HOST, () => {
+  // start watching unless explicitly disabled: a dashboard that never checks is a list of URLs
+  if (process.env.SITESENTRY_WATCH !== '0') {
+    setInterval(() => { watchOnce().catch((e) => console.error('watch:', e.message)); }, WATCH_MS);
+    watchOnce().catch(() => {});
+  }
+  const chans = channels();
   const shown = HOST === '0.0.0.0' ? '127.0.0.1' : HOST;
   const link = `http://${shown}:${PORT}${TOKEN ? '/?token=' : ''}`;
   console.log(`SiteSentry dashboard: ${link}${TOKEN ? ' (token required)' : ''}`);
+  console.log(`watching every ${Math.round(WATCH_MS / 1000)}s${chans.length ? ' · alerts: ' + chans.join(', ') : ' · no alert channel configured'}`);
   if (process.argv.includes('--open')) {
     const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
     import('node:child_process').then(({ spawn }) => {

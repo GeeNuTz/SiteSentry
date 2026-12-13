@@ -10,7 +10,16 @@ const TIMEOUT_MS = Number(process.env.SITE_TIMEOUT_MS || 20000);
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 export function loadSites(file) {
-  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return { sites: [] }; }
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); } catch { return { sites: [] }; }   // absent: fine
+  try { return JSON.parse(raw); }
+  catch (e) {
+    // A truncated sites.json used to be replaced by an empty one on the next save — silently erasing
+    // every shop and its history. Keep the evidence and refuse to continue.
+    const bad = `${file}.corrupt-${Date.now()}.bak`;
+    try { writeFileSync(bad, raw); } catch { /* best effort */ }
+    throw new Error(`sites.json is not valid JSON (${e.message}); the original was saved as ${bad}`);
+  }
 }
 
 export function saveSites(file, data) {
@@ -405,8 +414,14 @@ export async function checkSite(site, opts = {}) {
     via = parsed.via;
   }
   if (!items.length) { site.error = `no products found (${via})`; site.lastChecked = Date.now(); site.retryAt = Date.now() + RETRY_AFTER_ERROR_MS; return { changed: false, first: false, diff: null, via, count: 0, error: site.error }; }
-  // A site may be pinned to one shelf ("Top Shelf", "AAAA+"). Filter first: diffing the whole page
-  // and filtering afterwards produced alerts for products the site does not track.
+  // Facets must exist on the FRESH items before anything looks at them: they were only attached to
+  // site.products later, so a shelf-pinned site compared an empty facet list and counted 0.
+  for (const it of items) {
+    const f = deriveFacets(it.name, it.url);
+    if (f.length) it.facets = f; else delete it.facets;
+  }
+  // A site may be pinned to one shelf ("Top Shelf", "AAAA+"). Filter first so the diff only ever
+  // sees what this site tracks.
   if (site.facet) items = items.filter((it) => (it.facets || []).includes(site.facet));
 
   const prev = site.products || [];
@@ -415,10 +430,14 @@ export async function checkSite(site, opts = {}) {
   const previous = new Map((site.products || []).map((p) => [p.name, p]));
   site.products = items.map((p) => {
     const old = previous.get(p.name);
+    // Shopify/Woo JSON carries variants and stock; rebuilding from the old record threw them away and
+    // then every product page had to be opened again — the throttling we are trying to avoid.
+    const variants = (p.variants && p.variants.length) ? p.variants : (old && old.variants ? old.variants : null);
     return {
       name: p.name, price: p.price, weight: p.weight || null, url: p.url || null,
-      variants: old && old.variants ? old.variants : null,
-      variantsAt: old && old.variantsAt ? old.variantsAt : 0,
+      stock: p.stock || (old && old.stock) || null,
+      variants,
+      variantsAt: (p.variants && p.variants.length) ? Date.now() : (old && old.variantsAt ? old.variantsAt : 0),
     };
   });
   // attach the shop's own facet labels (Top Shelf, AAAA+, …) before anything is stored

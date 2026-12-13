@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.7.0] - 2026-12-13
+
+### 🚀 It actually watches now, and the loader stops destroying data
+
+The review was right about the biggest hole: the standalone app had `dueSites()` and `changeMessage()` but **no loop
+and no notifier** — it only checked when you pressed a button.
+
+- **watch loop in `serve.mjs`**: every 60 s (`SITESENTRY_WATCH_MS`), `dueSites()` in order, one site at a time, alerts
+  sent on change. Disable with `SITESENTRY_WATCH=0`.
+- **`cli.mjs watch [--every 60] [--once]`** for headless machines.
+- **`lib/notify.mjs`**: Telegram (`SITESENTRY_TG_TOKEN` + `SITESENTRY_TG_CHAT`, HTML-escaped so a product name with ``
+  cannot break the alert) and a generic webhook (`SITESENTRY_WEBHOOK`, works for ntfy/Discord/Slack).
+- **Facets fixed properly**: derived on the fresh items *before* filtering and diffing. A shelf-pinned site used to
+  compare an empty facet list and report `count 0`.
+- **Shopify/Woo variants and stock are kept** through the merge instead of being dropped and re-fetched page by page.
+- **A corrupt `sites.json` is backed up and throws** instead of being silently replaced by an empty file.
+- **Merge-on-save**: a check that takes seconds no longer undoes a site you added in the meantime.
+- **Windows paths**: `fileURLToPath` for `.auth.json` (`/C:/Users/…` no longer breaks it).
+- **CI** runs `node --check` over every module and `npm test` (14 `node:test` + 7 engine assertions).
+
 ## [1.6.0] - 2026-12-13
 
 ### 🚀 Cleanups from the review that were real
