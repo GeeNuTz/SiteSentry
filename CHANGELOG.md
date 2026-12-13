@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.0] - 2026-12-13
+
+### 🚀 Every control says what it does
+
+Hover text on all of them: Track ("start watching this URL on its interval"), Find categories
+("ask the shop what sections it has"), check ("read the page now, using the cached ladders"), sizes
+("re-read every product page, ignoring the 6 h cache"), remove, and the per-category add.
+
 ## [1.3.0] - 2026-12-13
 
 ### 🚀 Double-click to run, and it installs on a phone

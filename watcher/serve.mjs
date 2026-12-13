@@ -164,10 +164,10 @@ button:disabled{opacity:.5;cursor:default}
     <div class="row">
       <div><label class="muted">Shop or category URL</label><input id="url" placeholder="https://shop.example/collection"></div>
       <div><label class="muted">Name</label><input id="name" placeholder="Example"></div>
-      <div><button onclick="add()">Track</button></div>
+      <div><button title="start watching this URL on its interval" onclick="add()">Track</button></div>
     </div>
     <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
-      <button class="ghost" onclick="discover()">Find categories</button>
+      <button class="ghost" title="ask the shop what sections it has (Shopify, WooCommerce, page links, facets)" onclick="discover()">Find categories</button>
       <span class="muted" id="msg"></span>
     </div>
     <div id="disc"></div>

@@ -1,6 +1,6 @@
 {
   "name": "sitesentry-watcher",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "Standalone site-change monitor with its own dashboard (no bot, no build step)",
