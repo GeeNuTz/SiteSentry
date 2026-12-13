@@ -196,7 +196,7 @@ async function load() {
       <div style="margin-top:8px;display:flex;gap:6px">
         <button class="ghost" onclick="check('\${esc(s.id)}', false)" title="read the page now, using the cached size ladders">check</button>
         <button class="ghost" onclick="check('\${esc(s.id)}', true)" title="re-read every product page for sizes and stock, ignoring the 6 h cache">sizes</button>
-        <button class="ghost" onclick="del('\${esc(s.id)}')">remove</button>
+        <button class="ghost" title="stop watching this site and delete its history" onclick="del('\${esc(s.id)}')">remove</button>
       </div>
     </div>\`).join('') : '<span class="muted">nothing tracked yet</span>';
 }
@@ -219,7 +219,7 @@ async function discover() {
       <input type="checkbox" id="dc\${i}" style="width:auto">
       <input id="dn\${i}" value="\${esc(c.name)}" style="max-width:260px">
       <span class="muted">\${c.count ?? ''} \${esc(c.url.replace(/^https?:\\/\\/[^/]+/, ''))}</span>
-      <button class="ghost" onclick="addOne('\${i}','\${esc(c.facet || '')}')">add</button></label>\`).join('') + '</div>' : '';
+      <button class="ghost" title="track this category as its own site" onclick="addOne('\${i}','\${esc(c.facet || '')}')">add</button></label>\`).join('') + '</div>' : '';
   } catch (e) { setMsg(e.message, true); }
 }
 async function addOne(i, facet) {

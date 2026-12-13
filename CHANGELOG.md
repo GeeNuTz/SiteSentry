@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.2] - 2026-12-13
+
+### 🐛 All six controls now explain themselves
+
+`remove` and the per-category `add` were still bare. Every button on the dashboard carries a tooltip.
+
 ## [1.4.1] - 2026-12-13
 
 ### 🐛 Two buttons slipped the tooltip pass
