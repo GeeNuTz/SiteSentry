@@ -9,13 +9,14 @@
 // No build step, no framework: the UI is a string in this file, the API is JSON over http.
 // Engine: lib/ (identical to the Madame Haze bot). Runtime: runner.mjs.
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { Sites, FILE, runSiteCheck, startWatching, notifyConfigured } from './runner.mjs';
 
 const PORT = Number(process.env.SITESENTRY_PORT) || 8789;
 const HOST = process.env.SITESENTRY_HOST || '127.0.0.1';
 const TOKEN = process.env.SITESENTRY_TOKEN || '';
 const WATCH = process.env.SITESENTRY_NO_WATCH !== '1';
-const VERSION = '1.6.0';
+const VERSION = (() => { try { return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version; } catch { return '?'; } })();
 
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
 const body = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { resolve(JSON.parse(b || '{}')); } catch { resolve({}); } }); });

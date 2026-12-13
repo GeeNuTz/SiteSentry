@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.9.1] - 2026-12-13
+
+### 🚀 One runtime, as the handover specifies
+
+- **`watcher/runner.mjs` is the runtime**: `SITESENTRY_DATA` (desktop gets a writable folder), the alert **outbox**
+  with retry, per-site **locks**, the scheduler, and Telegram via `SITESENTRY_BOT_TOKEN` / `SITESENTRY_CHAT_ID`
+  (falling back to `BOT_TOKEN` / `CHAT_ID`)
+- **one sender**: `watcher/lib/notify.mjs` deleted; only `runner.mjs` talks to Telegram
+- **one check path**: `serve.mjs` and `cli.mjs` call `runSiteCheck()` / `startWatching()` / `sweep()`; neither calls the
+  engine's check directly
+- **`watcher/lib/` is byte-identical to the bot's `bot/lib/`** (only `theme-flip.mjs` is bot-only) — the bot's 1.35.1
+  loader fix is copied here, so the "keep in sync" comment is now true
+- `watcher/test/runner.mjs` added: data dir, one alert path, no double checks, outbox retry — **62 assertions** green
+- the banner reads the version from `package.json` instead of a hardcoded `1.6.0`
+
 ## [1.9.0] - 2026-12-13
 
 ### 🚀 Claude's SiteSentry, adopted whole

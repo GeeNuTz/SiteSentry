@@ -29,9 +29,13 @@ export function loadSites(file) {
   }
   const parse = (text) => { const d = JSON.parse(text); if (!d || !Array.isArray(d.sites)) throw new Error('no "sites" array'); return d; };
   try { return parse(raw); } catch (err) {
+    // Keep the damaged file instead of silently continuing on an older backup: falling back to
+    // sites.json.bak lost every site added since that backup (delta-lab, 2026-12-13) with no trace.
+    try { writeFileSync(`${file}.corrupt-${Date.now()}.bak`, raw); } catch { /* best effort */ }
     try {
       const back = parse(readFileSync(`${file}.bak`, 'utf8'));
-      console.error(`sites: ${file} is unreadable (${err.message}); using the last good copy ${file}.bak`);
+      console.error(`sites: ${file} is unreadable (${err.message}); using ${file}.bak after keeping the damaged file`);
+      if (typeof globalThis.__sitesNotice === 'function') globalThis.__sitesNotice(`sites.json was damaged (${err.message}); continued from the backup. The damaged file was kept.`);
       return back;
     } catch { /* no usable backup */ }
     const e = new Error(`${file} is unreadable (${err.message}) and there is no usable ${file}.bak. Fix or remove it by hand; nothing was overwritten.`);
