@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SERVER = join(HERE, '..', 'watcher', 'serve.mjs');
-const PORT = process.env.SITESENTRY_PORT || '8789';
+const WANT_PORT = Number(process.env.SITESENTRY_PORT) || 8789;
 
 let child = null;
 let win = null;

@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.6.0] - 2026-12-13
+
+### 🚀 Cleanups from the review that were real
+
+- **Facet filtering moved before the diff.** A shelf-pinned site (`Top Shelf`, `AAAA+`) diffed the whole page and
+  filtered afterwards, so it could alert about products it does not track.
+- **No more double fetch.** `fetchAuthed` fetched every page twice even when the session was fine — that doubled the
+  request count, which is what shops rate-limit. It reuses the first response unless a re-login actually happened.
+- **Desktop picks a free port** instead of assuming 8789, so a second instance or a running dashboard cannot leave a
+  blank window.
+- **Legacy pipeline parked under `legacy/`** (`app/`, the old `index.mjs`, its sample config) with a README explaining
+  why. One state format remains: `data/sites.json`.
+
+Not done, and honestly not needed today: the review's `*_2.mjs` / `README_2.md` / `monitors.json` files **do not
+exist** in this repository.
+
 ## [1.5.0] - 2026-12-13
 
 ### 🚀 It ships as a desktop app

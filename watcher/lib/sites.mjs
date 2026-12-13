@@ -405,6 +405,10 @@ export async function checkSite(site, opts = {}) {
     via = parsed.via;
   }
   if (!items.length) { site.error = `no products found (${via})`; site.lastChecked = Date.now(); site.retryAt = Date.now() + RETRY_AFTER_ERROR_MS; return { changed: false, first: false, diff: null, via, count: 0, error: site.error }; }
+  // A site may be pinned to one shelf ("Top Shelf", "AAAA+"). Filter first: diffing the whole page
+  // and filtering afterwards produced alerts for products the site does not track.
+  if (site.facet) items = items.filter((it) => (it.facets || []).includes(site.facet));
+
   const prev = site.products || [];
   const diff = diffProducts(prev, items);
   const first = prev.length === 0;
@@ -428,10 +432,6 @@ export async function checkSite(site, opts = {}) {
       for (const p of site.products) { delete p.variantsAt; delete p.variantsFailedAt; delete p.variantsError; }
     }
     await enrichVariants(site.products, opts.perRun || 1, site.auth);
-  }
-  // A site may be pinned to one shelf ("Top Shelf"), which is how a facet becomes a category.
-  if (site.facet) {
-    items = items.filter((it) => (it.facets || []).includes(site.facet));
   }
   site.lastDiff = isEmptyChange(diff) ? null : diff;
   site.lastChange = !first && !isEmptyChange(diff) ? Date.now() : site.lastChange || 0;
