@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2] - 2026-12-13
+
+### 🐛 The token link printed nothing to click
+
+The startup line was `http://127.0.0.1:8789/?token=` — the parameter existed, the value did not, so the "convenience"
+link still gave you 401. It prints the real token now (verified: `?token=abc123` → 200, cookie set).
+
 ## [1.7.1] - 2026-12-13
 
 ### 🐛 The dashboard could not actually manage anything

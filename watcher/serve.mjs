@@ -339,7 +339,8 @@ server.listen(PORT, HOST, () => {
   }
   const chans = channels();
   const shown = HOST === '0.0.0.0' ? '127.0.0.1' : HOST;
-  const link = `http://${shown}:${PORT}${TOKEN ? '/?token=' : ''}`;
+  // print the token, not an empty `?token=` — the point of the link is that it logs you in
+  const link = `http://${shown}:${PORT}${TOKEN ? `/?token=${encodeURIComponent(TOKEN)}` : ''}`;
   console.log(`SiteSentry dashboard: ${link}${TOKEN ? ' (token required)' : ''}`);
   console.log(`watching every ${Math.round(WATCH_MS / 1000)}s${chans.length ? ' · alerts: ' + chans.join(', ') : ' · no alert channel configured'}`);
   if (process.argv.includes('--open')) {
