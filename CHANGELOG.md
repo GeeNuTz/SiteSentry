@@ -17,6 +17,34 @@
   browser still offers **Add to Home screen** as a shortcut — same view, no service worker.
 - No installer binary yet. `--open` + the two scripts are what "double-clickable" means today; a packaged binary
   (Node SEA or Electron) is in the TODO if it needs to run without Node installed.
+## [1.2.0] - 2026-12-13
+
+### 🚀 It has a dashboard now
+
+A CLI is not a product: there was no way to add a site, see what it found, or read a ladder without typing
+commands. The answer is **not** to rebuild the React app (a build step on every machine) but the pattern that
+already works: **one server file, one UI string, no bundler**.
+
+```sh
+cd watcher
+node serve.mjs                          # http://127.0.0.1:8789
+SITESENTRY_PORT=9000 SITESENTRY_TOKEN=secret node serve.mjs
+```
+
+- **Add** a shop or category URL, optionally name it, `Track`
+- **Find categories** — the same discovery the bot uses (Shopify collections, Woo Store API, page links, facets)
+- Per site: item count, how many carry size ladders, out-of-stock count, last check, the actual error if any
+- Per product: linked name, shelf facets, sold-out sizes struck through, the ladder prices
+- `check` and `sizes` buttons (sizes ignores the variant cache), `remove`
+- Optional bearer token via `SITESENTRY_TOKEN`
+
+Verified end to end on a temp port: add Leaf Gold → check → **14 items, 1 ladder**, dashboard served.
+
+### 📝 Notes
+
+- `app/` (the old React dashboard) is no longer the way in; it is kept until the new UI proves itself.
+- Everything runs on `lib/sites.mjs`, the same engine as the bot.
+
 ## [1.1.0] - 2026-12-13
 
 ### 🚀 The engine is now the one that actually runs
