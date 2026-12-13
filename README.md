@@ -91,10 +91,26 @@ service manager load the `.env` file.
 starts reporting `via anchor` where it used to be `json-ld`, the page changed — visible instead of
 silent.
 
-## Notifications
+## Watching & notifications
 
-Telegram, using the same bot as Miss Delta (`SITESENTRY_BOT_TOKEN`, `SITESENTRY_CHAT_ID`). Anything
-that can POST works too — the call is a single `sendMessage`.
+The dashboard is also the watcher: every 60 s (`SITESENTRY_WATCH_MS`) it checks whatever is due, **one site at a
+time**, and alerts when something changed. Headless machines run the same loop without the page:
+
+```sh
+node cli.mjs watch --every 60     # or --once, for cron
+```
+
+Alerts are optional — without them it only logs. `lib/notify.mjs` speaks two protocols:
+
+| variable | what it does |
+|---|---|
+| `SITESENTRY_TG_TOKEN` | Telegram bot token |
+| `SITESENTRY_TG_CHAT` | chat id that receives the alerts |
+| `SITESENTRY_WEBHOOK` | any endpoint accepting `{ "text": "…" }` (ntfy, Discord, Slack) |
+| `SITESENTRY_WATCH=0` | disable the built-in loop |
+
+Telegram messages are sent in HTML mode and every product name is escaped, so a title containing `<` cannot make
+Telegram reject the whole alert.
 
 ```
 Example Shop
