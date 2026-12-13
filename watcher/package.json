@@ -1,22 +1,23 @@
 {
   "name": "sitesentry-watcher",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
-  "description": "Standalone site watcher: engine, dashboard, desktop shell",
+  "description": "Standalone shop watcher: categories, sizes, stock and prices, with Telegram alerts. Engine shared with the Madame Haze bot.",
   "scripts": {
-    "check": "node --check serve.mjs && node --check cli.mjs && node --check lib/sites.mjs",
+    "check": "for f in serve.mjs cli.mjs runner.mjs lib/*.mjs lib/vendor/*.mjs lib/catalog/*.mjs; do node --check \"$f\" || exit 1; done",
     "test": "node --test test/*.mjs && node test/engine.mjs",
-    "start": "node cli.mjs check",
-    "list": "node cli.mjs list",
+    "start": "node serve.mjs",
     "serve": "node serve.mjs",
-    "dist": "npm --prefix ../desktop run dist",
-    "watch": "node cli.mjs watch"
+    "watch": "node cli.mjs watch",
+    "list": "node cli.mjs list",
+    "dist": "npm --prefix ../desktop run dist"
   },
   "engines": {
     "node": ">=20"
   },
   "bin": {
     "sitesentry": "cli.mjs"
-  }
+  },
+  "license": "MIT"
 }

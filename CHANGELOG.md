@@ -1,82 +1,47 @@
 # Changelog
 
-## [1.8.0] - 2026-12-13
+## [1.9.0] - 2026-12-13
 
-### 🚀 The bot's engine, plus a dashboard that watches
+### 🚀 Claude's SiteSentry, adopted whole
 
-The shared engine from Madame Haze 1.35.0 is now in `watcher/lib/` — the same code, one copy:
+Previous releases took the shared engine but kept a second runtime of my own. This one replaces that with the
+runtime from the handover (`runner.mjs`) so there is one implementation:
 
-- **catalogue brain** (`lib/catalog/`): categories read from the shop's own menu at any depth, named
-  `GV Flower Δ-9 (fleurs)`, with stable shortcuts; products named without the grade/percent tail, `AAAA` kept as written,
-  sizes `3-5g-1-8oz` → `3.5 g`, `€/g` per size
-- **WooCommerce Store API** for sizes, so Delta-lab arrives complete instead of "sizes pending"
-- **stock events**: unlisted → out of stock, relisted → back in stock, per-size sold out, `only N left` where the source
-  proves it
-- **39 new tests** (`test/catalog.mjs`, fixtures from Golden Vibe and Leaf Gold), suite now 57 assertions
-- the loader keeps a **damaged `sites.json`** instead of silently continuing on an older backup — the bug that lost
-  eleven delta-lab sites on the bot
-- dashboard, watch loop, notifier and `PATCH` from 1.7.x are unchanged and still work
+- **`watcher/runner.mjs`**: data directory (`SITESENTRY_DATA`) for the desktop build, the alert **outbox** with retry,
+  per-site **locks**, the watch loop, and Telegram via `SITESENTRY_BOT_TOKEN` / `SITESENTRY_CHAT_ID` (falling back to
+  `BOT_TOKEN` / `CHAT_ID`)
+- **`serve.mjs` / `cli.mjs`** are his versions: same dashboard features (token, `PATCH`, change list, auto-refresh) on
+  top of the runner, `cli watch` included
+- **`desktop/`** uses the writable data directory instead of writing inside the app bundle
+- version folders (`v1.1.0` … `v1.8.0`) removed — tags do that job
+- safety tests adapted to his loader: no backup → throws; with a `.bak` → uses the backup
 
-## [1.7.2] - 2026-12-13
-
-### 🐛 The token link printed nothing to click
-
-The startup line was `http://127.0.0.1:8789/?token=` — the parameter existed, the value did not, so the "convenience"
-link still gave you 401. It prints the real token now (verified: `?token=abc123` → 200, cookie set).
-
-## [1.7.1] - 2026-12-13
-
-### 🐛 The dashboard could not actually manage anything
-
-The review of the page found two real bugs and three gaps; all five are fixed.
-
-- **"Find categories" tracked the wrong URL**: `addOne` posted the URL from the input box, so adding "Flowers" tracked
-  the page you had pasted. It now uses the category's own URL (and no longer requires the checkbox that did nothing).
-- **The token link did not work**: the server only accepted `x-sitesentry-token`, so `/?token=…` returned 401. The token
-  is accepted from the query (and stored as a `SameSite=Strict` cookie) or the header; the page shell, manifest and
-  service worker always load.
-- **Auto-refresh**: the page reloads its data every 60 s instead of showing yesterday's state until you click.
-- **Changes are visible**: `lastDiff` was stored and never shown — each site now has a collapsible list of new, gone,
-  price and renamed items.
-- **Interval, pause and edit** per site (`PATCH /api/sites/:id`), and the add form takes an interval instead of
-  silently using 300 minutes.
-- Product display cap raised 40 → 200.
-
-## [1.7.0] - 2026-12-13
-
-### 🚀 It actually watches now, and the loader stops destroying data
-
-The review was right about the biggest hole: the standalone app had `dueSites()` and `changeMessage()` but **no loop
-and no notifier** — it only checked when you pressed a button.
-
-- **watch loop in `serve.mjs`**: every 60 s (`SITESENTRY_WATCH_MS`), `dueSites()` in order, one site at a time, alerts
-  sent on change. Disable with `SITESENTRY_WATCH=0`.
-- **`cli.mjs watch [--every 60] [--once]`** for headless machines.
-- **`lib/notify.mjs`**: Telegram (`SITESENTRY_TG_TOKEN` + `SITESENTRY_TG_CHAT`, HTML-escaped so a product name with ``
-  cannot break the alert) and a generic webhook (`SITESENTRY_WEBHOOK`, works for ntfy/Discord/Slack).
-- **Facets fixed properly**: derived on the fresh items *before* filtering and diffing. A shelf-pinned site used to
-  compare an empty facet list and report `count 0`.
-- **Shopify/Woo variants and stock are kept** through the merge instead of being dropped and re-fetched page by page.
-- **A corrupt `sites.json` is backed up and throws** instead of being silently replaced by an empty file.
-- **Merge-on-save**: a check that takes seconds no longer undoes a site you added in the meantime.
-- **Windows paths**: `fileURLToPath` for `.auth.json` (`/C:/Users/…` no longer breaks it).
-- **CI** runs `node --check` over every module and `npm test` (14 `node:test` + 7 engine assertions).
+Suite: **58 assertions** + engine, all passing. Started locally: `page 200`, `api 200`, `watching every 30 s`.
 
 ## [1.6.0] - 2026-12-13
 
-### 🚀 Cleanups from the review that were real
+### 🚀 Major update: one engine with the bot, it actually watches, and it understands shops
 
-- **Facet filtering moved before the diff.** A shelf-pinned site (`Top Shelf`, `AAAA+`) diffed the whole page and
-  filtered afterwards, so it could alert about products it does not track.
-- **No more double fetch.** `fetchAuthed` fetched every page twice even when the session was fine — that doubled the
-  request count, which is what shops rate-limit. It reuses the first response unless a re-login actually happened.
-- **Desktop picks a free port** instead of assuming 8789, so a second instance or a running dashboard cannot leave a
-  blank window.
-- **Legacy pipeline parked under `legacy/`** (`app/`, the old `index.mjs`, its sample config) with a README explaining
-  why. One state format remains: `data/sites.json`.
-
-Not done, and honestly not needed today: the review's `*_2.mjs` / `README_2.md` / `monitors.json` files **do not
-exist** in this repository.
+- **The engine is the bot's engine.** `watcher/lib/` is identical to `bot/lib/` in Madame Haze (sites, auth,
+  net, extract, diff, catalog). The 1.5 copies had drifted (368 lines) and the tests tested the wrong copy.
+- **It watches.** 1.5 had no scheduler and no notifier in the dashboard/CLI pipeline: nothing was ever
+  checked unless clicked, and no alert was ever sent. `serve.mjs` now checks every 30 s; `cli.mjs watch`
+  does the same headless; alerts go to Telegram with a retry queue.
+- **Scan the shop**: the dashboard reads the shop's own menu and shows its categories as a tree, named
+  `GV Flower Δ-9 (fleurs)` with a shortcut. In 1.5, "add" on a found category tracked the pasted URL under
+  the category's name.
+- **Stock alerts**: back in stock, out of stock (including unlisted), per-size sold out with what remains,
+  "only N left".
+- **Fixed**: shelf-pinned sites reported 0 items; Shopify sizes/stock overwritten by old data; WooCommerce
+  category pages returned the whole shop; a damaged `sites.json` was replaced by an empty one; a slow
+  check undid dashboard edits; `SITESENTRY_TOKEN` stopped the page from loading; Windows paths; HTML in
+  alerts; logins (Windows path, double requests, redirects).
+- **Dashboard**: auto-refresh, pause/resume, interval, last change, sizes with "N left", request guard
+  (Host / Origin / JSON) like the bot.
+- **Desktop**: data in the user profile; `watcher/` actually packaged (extraResources); waits for the server.
+- **Removed**: the v1.0 watcher (`index.mjs`, `monitors.json`, `state.json`), duplicate root `extract.mjs` /
+  `diff.mjs`, and the `v1.x.y/` version folders (git tags keep history). The React app moved to `legacy/app/`.
+- **CI** runs the syntax check and all 40 tests.
 
 ## [1.5.0] - 2026-12-13
 

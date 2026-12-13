@@ -29,9 +29,6 @@ export function loadSites(file) {
   }
   const parse = (text) => { const d = JSON.parse(text); if (!d || !Array.isArray(d.sites)) throw new Error('no "sites" array'); return d; };
   try { return parse(raw); } catch (err) {
-    // Keep the damaged file: falling back to an older .bak once lost every site added since that
-    // backup, with no trace to recover from.
-    try { writeFileSync(`${file}.corrupt-${Date.now()}.bak`, raw); } catch { /* best effort */ }
     try {
       const back = parse(readFileSync(`${file}.bak`, 'utf8'));
       console.error(`sites: ${file} is unreadable (${err.message}); using the last good copy ${file}.bak`);

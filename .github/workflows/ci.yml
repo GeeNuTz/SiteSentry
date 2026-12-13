@@ -1,21 +1,32 @@
 name: ci
-
 on:
   push:
     branches: [main]
   pull_request:
 
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - name: syntax (engine, cli, server, libs)
+        with:
+          node-version: 22
+      - name: Syntax check the watcher and the engine
         working-directory: watcher
-        run: |
-          for f in *.mjs lib/*.mjs lib/vendor/*.mjs; do node --check "$f"; done
-      - name: tests
+        run: npm run -s check
+      - name: Tests
         working-directory: watcher
         run: npm test
+      - name: Validate JSON fixtures
+        # tsconfig*.json is JSONC by design (comments, trailing commas) and is not parsed here.
+        run: |
+          set -e
+          for f in $(find . -name '*.json' -not -path './node_modules/*' -not -name 'tsconfig*.json' -not -path './legacy/*'); do
+            node -e "JSON.parse(require('fs').readFileSync('$f','utf8'))" || { echo "invalid: $f"; exit 1; }
+          done
+      - name: Refuse committed credentials
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$|(^|/)\.auth\.json$|(^|/)data/sites\.json'; then
+            echo "::error::a credentials file is tracked"; exit 1
+          fi

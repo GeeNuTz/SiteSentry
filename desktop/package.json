@@ -1,6 +1,6 @@
 {
   "name": "sitesentry-desktop",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "description": "SiteSentry as a desktop app: the same dashboard in a window",
@@ -16,11 +16,53 @@
   "build": {
     "appId": "com.geenutz.sitesentry",
     "productName": "SiteSentry",
-    "files": ["main.mjs", "../watcher/**/*"],
-    "extraMetadata": { "main": "main.mjs" },
-    "linux": { "target": ["AppImage"], "category": "Utility" },
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }] },
-    "mac": { "target": ["dmg"], "category": "public.app-category.utilities" },
-    "directories": { "output": "dist" }
+    "files": [
+      "main.mjs",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Utility"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.utilities"
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "extraResources": [
+      {
+        "from": "../watcher",
+        "to": "watcher",
+        "filter": [
+          "**/*",
+          "!data/**",
+          "!test/**",
+          "!.auth.json",
+          "!node_modules/**"
+        ]
+      }
+    ]
   }
 }

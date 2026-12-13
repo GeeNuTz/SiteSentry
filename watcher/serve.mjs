@@ -1,178 +1,142 @@
 #!/usr/bin/env node
-// SiteSentry — standalone dashboard.
+// SiteSentry — dashboard + watcher in one process.
 //
-//   node serve.mjs            http://127.0.0.1:8789
-//   SITESENTRY_PORT=9000 SITESENTRY_TOKEN=secret node serve.mjs
+//   node serve.mjs              http://127.0.0.1:8789, checks due sites every 30 s
+//   node serve.mjs --open       and open the browser
+//   SITESENTRY_HOST=0.0.0.0 SITESENTRY_TOKEN=secret node serve.mjs     reachable on the LAN
+//   SITESENTRY_NO_WATCH=1 node serve.mjs                              dashboard only
 //
-// One process, no build step, no bundler, no framework: the UI is a string in this file and the
-// API is JSON over http. Same engine as `cli.mjs` (lib/sites.mjs), same data file.
+// No build step, no framework: the UI is a string in this file, the API is JSON over http.
+// Engine: lib/ (identical to the Madame Haze bot). Runtime: runner.mjs.
 import http from 'node:http';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import * as Sites from './lib/sites.mjs';
-import { notify, channels } from './lib/notify.mjs';
+import { Sites, FILE, runSiteCheck, startWatching, notifyConfigured } from './runner.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const FILE = join(HERE, 'data', 'sites.json');
 const PORT = Number(process.env.SITESENTRY_PORT) || 8789;
 const HOST = process.env.SITESENTRY_HOST || '127.0.0.1';
 const TOKEN = process.env.SITESENTRY_TOKEN || '';
-
-const load = () => { try { return Sites.loadSites(FILE); } catch { return { sites: [] }; } };
-const save = (data) => { mkdirSync(dirname(FILE), { recursive: true }); Sites.saveSites(FILE, data); };
-
-// A check takes seconds; the user may add or delete another site meanwhile. Saving the whole snapshot
-// afterwards undid those edits. Re-read and replace only the site this check owned.
-function saveOne(site) {
-  try {
-    const fresh = load();
-    const i = fresh.sites.findIndex((x) => x.id === site.id);
-    if (i === -1) return;                       // deleted while we were checking: leave it deleted
-    fresh.sites[i] = site;
-    save(fresh);
-  } catch { save({ sites: [site] }); }
-}
-// The watch loop. Without it the standalone app only checks when you press a button, which is not a
-// watcher. One site at a time, never in parallel: a burst is what earns a rate limit.
-const WATCH_MS = Number(process.env.SITESENTRY_WATCH_MS) || 60000;
-let watching = false;
-
-async function watchOnce() {
-  if (watching) return;
-  watching = true;
-  try {
-    const data = load();
-    const due = Sites.dueSites(data);
-    for (const site of due) {
-      try {
-        const result = await Sites.checkSite(site, { allSites: data.sites });
-        saveOne(site);
-        if (result.changed) {
-          const msg = Sites.changeMessage(site, result);
-          if (msg) {
-            try { await notify(msg); } catch (e) { console.error('notify failed:', e.message); }
-          }
-        }
-      } catch (e) {
-        site.error = String(e.message || e);
-        site.lastChecked = Date.now();
-        site.retryAt = Date.now() + 10 * 60000;
-        saveOne(site);
-      }
-    }
-  } finally { watching = false; }
-}
+const WATCH = process.env.SITESENTRY_NO_WATCH !== '1';
+const VERSION = '1.6.0';
 
 const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
 const body = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { resolve(JSON.parse(b || '{}')); } catch { resolve({}); } }); });
 
-// A site summary: what the dashboard needs to render one row.
+// ---------------------------------------------------------------- request guard (same as the bot)
+// 1.5 had none: any web page open in the browser could POST here (text/plain bodies were parsed as
+// JSON), add or delete sites, and DNS rebinding let a page read the API. With SITESENTRY_HOST=0.0.0.0
+// /api/discover was also an open fetch proxy into the LAN.
+function isPrivateHost(hostHeader) {
+  const h = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (!h) return false;
+  if (h === 'localhost' || h === '::1' || /^127\./.test(h)) return true;
+  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h)) return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  return /\.local$|\.ts\.net$|\.lan$|\.home$/.test(h);
+}
+function guard(req) {
+  const hostHeader = String(req.headers.host || '');
+  const hostOnly = hostHeader.toLowerCase().replace(/:\d+$/, '');
+  const extra = String(process.env.SITESENTRY_ALLOWED_HOSTS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (!isPrivateHost(hostHeader) && !extra.includes(hostOnly)) return [403, `unknown host "${hostOnly}" (add it to SITESENTRY_ALLOWED_HOSTS if this is yours)`];
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const origin = req.headers.origin;
+    if (origin) { let oh = ''; try { oh = new URL(origin).host.toLowerCase(); } catch { /* junk */ } if (oh !== hostHeader.toLowerCase()) return [403, 'cross-site request refused']; }
+    if (req.headers['sec-fetch-site'] === 'cross-site') return [403, 'cross-site request refused'];
+    if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return [415, 'send JSON (content-type: application/json)'];
+  }
+  return null;
+}
+
+// What the dashboard needs to render one site.
 function summarise(site) {
   const items = site.products || [];
-  const ladders = items.filter((p) => (p.variants || []).length).length;
-  const out = items.filter((p) => p.stock === 'out').length;
   return {
-    id: site.id, name: site.name, url: site.url, enabled: site.enabled !== false,
-    intervalMinutes: site.intervalMinutes, count: items.length, ladders, outOfStock: out,
-    lastChecked: site.lastChecked || 0, error: site.error || null, facet: site.facet || null,
+    id: site.id, name: site.name, url: site.url, shortcut: site.shortcut || null, enabled: site.enabled !== false,
+    intervalMinutes: site.intervalMinutes, count: items.length,
+    ladders: items.filter((p) => (p.variants || []).length).length,
+    outOfStock: items.filter((p) => p.stock === 'out').length,
+    lastChecked: site.lastChecked || 0, retryAt: site.retryAt || 0, lastChange: site.lastChange || 0,
+    lastDiff: site.lastDiff || null, error: site.error || null, facet: site.facet || null, via: site.via || null, deep: site.deep !== false,
     products: items.slice(0, 200).map((p) => ({
-      name: p.name, price: p.price, priceMax: p.priceMax || null, url: p.url || null,
-      stock: p.stock || null, facets: p.facets || [],
-      variants: (p.variants || []).slice(0, 12).map((v) => ({ label: v.label, price: v.price, soldOut: !!v.soldOut })),
+      name: p.name, price: p.price, url: p.url || null, stock: p.stock || null, facets: p.facets || [], left: p.left ?? null,
+      variants: (p.variants || []).slice(0, 12).map((v) => ({ label: v.label, price: v.price, soldOut: !!v.soldOut, left: v.left ?? null })),
+      variantsError: p.variantsError || null,
     })),
   };
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (TOKEN) {
-    const q = url.searchParams.get('token');
-    const cookie = (req.headers.cookie || '').match(/(?:^|; )sitesentry=([^;]+)/);
-    const given = req.headers['x-sitesentry-token'] || q || (cookie && decodeURIComponent(cookie[1]));
-    const isShell = url.pathname === '/' || url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest' || url.pathname === '/icon.svg';
-    if (q === TOKEN) res.setHeader('set-cookie', `sitesentry=${encodeURIComponent(TOKEN)}; Path=/; SameSite=Strict; HttpOnly`);
-    if (given !== TOKEN && !isShell) return json(res, 401, { error: 'token required' });
-  }
+  const blocked = guard(req);
+  if (blocked) return json(res, blocked[0], { error: blocked[1] });
 
-  if (url.pathname === '/manifest.webmanifest') {
-    res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-store' });
-    return res.end(JSON.stringify(MANIFEST));
-  }
-  if (url.pathname === '/sw.js') {
-    res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' });
-    return res.end(SW);
-  }
-  if (url.pathname === '/icon.svg') {
-    res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' });
-    return res.end(ICON);
-  }
+  // The page and its assets never needed the token (they hold no data). 1.5 demanded it for "/"
+  // too, so with SITESENTRY_TOKEN set the dashboard could not even load.
+  if (url.pathname === '/manifest.webmanifest') { res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-store' }); return res.end(JSON.stringify(MANIFEST)); }
+  if (url.pathname === '/sw.js') { res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }); return res.end(SW); }
+  if (url.pathname === '/icon.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'max-age=86400' }); return res.end(ICON); }
+  if (url.pathname === '/' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }); return res.end(PAGE); }
+  if (!url.pathname.startsWith('/api/')) return json(res, 404, { error: 'not found' });
+  if (TOKEN && req.headers['x-sitesentry-token'] !== TOKEN) return json(res, 401, { error: 'token required' });
 
-  if (url.pathname === '/' && req.method === 'GET') {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    return res.end(PAGE);
-  }
-
-  if (url.pathname === '/api/sites' && req.method === 'GET') {
-    return json(res, 200, load().sites.map(summarise));
-  }
-
-  if (url.pathname === '/api/discover' && req.method === 'POST') {
-    const b = await body(req);
-    if (!b.url) return json(res, 400, { error: 'url required' });
-    try { return json(res, 200, await Sites.discoverCollections(String(b.url))); }
-    catch (e) { return json(res, 400, { error: String(e.message || e) }); }
-  }
-
-  if (url.pathname === '/api/sites' && req.method === 'POST') {
-    const b = await body(req);
-    try {
-      const data = load();
-      Sites.addSite(data, {
-        url: String(b.url || ''),
-        name: String(b.name || b.url || ''),
-        intervalMinutes: Number(b.intervalMinutes) || 300,
-        facet: b.facet ? String(b.facet) : null,
-      });
-      save(data);
-      return json(res, 200, { ok: true });
-    } catch (e) { return json(res, 400, { error: String(e.message || e) }); }
-  }
-
-  const m = url.pathname.match(/^\/api\/sites\/([^/]+)(?:\/(check))?$/);
-  if (m) {
-    const id = decodeURIComponent(m[1]);
-    const data = load();
-    const site = data.sites.find((s) => s.id === id);
-    if (!site) return json(res, 404, { error: 'no such site' });
-    if (req.method === 'DELETE') { Sites.removeSite(data, id); save(data); return json(res, 200, { ok: true }); }
-    if (req.method === 'PATCH') {
-      const b = await body(req);
-      if (typeof b.name === 'string' && b.name.trim()) site.name = b.name.trim().slice(0, 60);
-      if (b.intervalMinutes !== undefined) site.intervalMinutes = Math.min(10080, Math.max(300, Number(b.intervalMinutes) || 300));
-      if (typeof b.enabled === 'boolean') site.enabled = b.enabled;
-      if (typeof b.deep === 'boolean') site.deep = b.deep;
-      if (typeof b.url === 'string' && /^https?:\/\//i.test(b.url)) site.url = b.url.trim();
-      save(data);
-      return json(res, 200, { ok: true, site });
+  try {
+    if (url.pathname === '/api/status' && req.method === 'GET') {
+      return json(res, 200, { version: VERSION, watching: WATCH, telegram: notifyConfigured(), sites: Sites.loadSites(FILE).sites.length });
     }
-    if (req.method === 'POST' && m[2] === 'check') {
+    if (url.pathname === '/api/sites' && req.method === 'GET') return json(res, 200, Sites.loadSites(FILE).sites.map(summarise));
+
+    if (url.pathname === '/api/tree' && req.method === 'POST') {
       const b = await body(req);
+      const target = String(b.url || '').trim();
+      if (!/^https?:\/\//i.test(target)) return json(res, 400, { error: 'url must start with http:// or https://' });
       try {
-        const result = await Sites.checkSite(site, b.refresh ? { refreshVariants: true, perRun: 10 } : {});
-        saveOne(site);
-        return json(res, 200, { ok: true, via: result.via, count: result.count, changed: result.changed, message: Sites.changeMessage(site, result) });
-      } catch (e) {
-        site.error = String(e.message || e);
-        site.lastChecked = Date.now();
-        site.retryAt = Date.now() + 10 * 60000;
-        save(data);
-        return json(res, 200, { ok: false, error: site.error });
+        const shop = await Sites.discoverShopTree(target, { prefix: b.prefix || undefined });
+        const count = (list) => list.reduce((n, x) => n + (x.url ? 1 : 0) + count(x.children || []), 0);
+        if (count(shop.nodes) >= 2) return json(res, 200, { kind: 'menu', ...shop });
+      } catch (e) { console.error(`menu scan failed: ${e.message}`); }
+      return json(res, 200, { kind: 'crawl', ...(await Sites.discoverTree(target, { maxDepth: b.maxDepth })) });
+    }
+
+    if (url.pathname === '/api/sites' && req.method === 'POST') {
+      const b = await body(req);
+      const data = Sites.loadSites(FILE);
+      Sites.addSite(data, {
+        url: String(b.url || ''), name: String(b.name || b.url || ''), intervalMinutes: Number(b.intervalMinutes) || 300,
+        facet: b.facet ? String(b.facet) : null, shortcut: b.shortcut ? String(b.shortcut) : null,
+        category: b.category || null, qualifier: b.qualifier || null,
+      });
+      Sites.saveSites(FILE, data);
+      return json(res, 200, { ok: true, site: summarise(data.sites[data.sites.length - 1]) });
+    }
+
+    const m = url.pathname.match(/^\/api\/sites\/([^/]+)(?:\/(check))?$/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      if (req.method === 'POST' && m[2] === 'check') {
+        const b = await body(req);
+        const r = await runSiteCheck(id, b.refresh ? { refreshVariants: true, perRun: 10 } : {});
+        if (r.busy) return json(res, 409, { error: 'already being checked' });
+        if (!r.site) return json(res, 404, { error: 'no such site' });
+        return json(res, 200, { ok: !r.result.error, ...r.result, alerted: r.alerted });
+      }
+      const data = Sites.loadSites(FILE);
+      const site = data.sites.find((s) => s.id === id);
+      if (!site) return json(res, 404, { error: 'no such site' });
+      if (req.method === 'DELETE') { Sites.removeSite(data, id); Sites.saveSites(FILE, data); return json(res, 200, { ok: true }); }
+      if (req.method === 'PATCH') {
+        const b = await body(req);
+        if (typeof b.enabled === 'boolean') site.enabled = b.enabled;
+        if (b.intervalMinutes !== undefined) site.intervalMinutes = Math.min(10080, Math.max(Sites.MIN_INTERVAL_MINUTES, Number(b.intervalMinutes) || Sites.MIN_INTERVAL_MINUTES));
+        if (typeof b.name === 'string' && b.name.trim()) site.name = b.name.trim().slice(0, 80);
+        if (typeof b.deep === 'boolean') site.deep = b.deep;
+        Sites.saveSites(FILE, data);
+        return json(res, 200, { ok: true, site: summarise(site) });
       }
     }
+    return json(res, 404, { error: 'not found' });
+  } catch (e) {
+    return json(res, e.code === 'SITES_CORRUPT' ? 500 : 400, { error: String(e.message || e) });
   }
-
-  return json(res, 404, { error: 'not found' });
 });
 
 const MANIFEST = {
@@ -198,155 +162,222 @@ self.addEventListener('fetch', (event) => {
 
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b0f19"/><circle cx="32" cy="32" r="16" fill="none" stroke="#7289da" stroke-width="3"/><circle cx="32" cy="32" r="5" fill="#54b689"/><path d="M32 8v8M32 48v8M8 32h8M48 32h8" stroke="#7289da" stroke-width="3" stroke-linecap="round"/></svg>`;
 
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SiteSentry</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg"><meta name="theme-color" content="#0b0f19">
 <style>
-:root{--bg:#0b0f19;--panel:#141a26;--line:#232c3d;--text:#e6ebf5;--muted:#8b93b0;--brand:#7289da}
+:root{--bg:#0b0f19;--panel:#141a26;--line:#232c3d;--text:#e6ebf5;--muted:#8b93b0;--brand:#7289da;--ok:#54b689;--warn:#e0a44a;--bad:#e06c75}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
-header{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
-h1{font-size:16px;margin:0}main{padding:18px;max-width:1100px;margin:0 auto}
+header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:2}
+h1{font-size:16px;margin:0}main{padding:16px;max-width:1100px;margin:0 auto}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
 input,button,select{font:inherit}input{background:#0d1421;border:1px solid var(--line);color:var(--text);padding:8px 10px;border-radius:8px;width:100%}
-.row{display:grid;grid-template-columns:2fr 1fr auto;gap:8px;align-items:end}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}.row>div{flex:1;min-width:160px}
 button{background:var(--brand);color:#0b0f19;border:0;border-radius:8px;padding:8px 12px;font-weight:600;cursor:pointer}
-button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
-button:disabled{opacity:.5;cursor:default}
+button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}button:disabled{opacity:.5;cursor:default}
 .site{border-top:1px solid var(--line);padding:12px 0}.site:first-child{border-top:0}
-.site h3{margin:0 0 4px;font-size:15px}.muted{color:var(--muted);font-size:12px}
-.err{color:#e0a44a}.ok{color:#54b689}
+.site h3{margin:0 0 2px;font-size:15px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.muted{color:var(--muted);font-size:12px}.err{color:var(--warn)}.ok{color:var(--ok)}.bad{color:var(--bad)}
 .v{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 8px;margin:3px 4px 0 0;font-size:12px}
-.v b{color:var(--muted);font-weight:600;margin-right:4px}
-.soldout{opacity:.55;text-decoration:line-through}
-.prod{margin-top:8px}
+.v b{color:var(--muted);font-weight:600;margin-right:4px}.soldout{opacity:.55;text-decoration:line-through}
+code{background:#0d1421;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px}
+details summary{cursor:pointer;color:var(--muted);margin-top:6px}.prod{margin-top:6px}
+.tree .kids{margin-left:16px;border-left:1px solid var(--line);padding-left:10px}
+.tree label{display:flex;gap:8px;align-items:flex-start;padding:4px 0}.tree input{width:auto;margin-top:3px}
+.change{background:#0d1421;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:6px;font-size:13px}
+#toast{position:fixed;bottom:16px;left:16px;right:16px;max-width:520px;margin:auto;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:8px;padding:10px 12px;display:none;z-index:5}
+a{color:inherit}
 </style></head><body>
-<header><h1>🛰 SiteSentry</h1><span class="muted" id="count"></span></header>
+<header><h1>🛰 SiteSentry</h1><span class="muted" id="status"></span></header>
 <main>
   <div class="card">
+    <b>Add a shop</b>
+    <p class="muted" style="margin:4px 0 10px">Paste the shop's address. SiteSentry reads its own menu (plus Shopify collections or WooCommerce
+      categories) and shows the categories as a tree, named the same way everywhere: <b>GV Flower Δ-9 (fleurs)</b>. A ticked category
+      already covers everything under it. Nothing is tracked until you press Track.</p>
     <div class="row">
-      <div><label class="muted">Shop or category URL</label><input id="url" placeholder="https://shop.example/collection"></div>
-      <div><label class="muted">Name</label><input id="name" placeholder="Example"></div>
-      <div><button title="start watching this URL on its interval" onclick="add()">Track</button></div>
+      <div style="flex:3"><input id="url" placeholder="https://shop.example/"></div>
+      <div style="flex:0 0 auto"><button onclick="scan()">Scan the shop</button></div>
+      <div style="flex:0 0 auto"><button class="ghost" onclick="addPlain()" title="track exactly this page">Track this page</button></div>
     </div>
-    <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
-      <button class="ghost" title="ask the shop what sections it has (Shopify, WooCommerce, page links, facets)" onclick="discover()">Find categories</button>
-      <span class="muted" id="msg"></span>
-    </div>
-    <div id="disc"></div>
+    <div class="muted" id="msg" style="margin-top:8px"></div>
+    <div id="tree" class="tree"></div>
   </div>
   <div class="card" id="sites"></div>
 </main>
+<div id="toast"></div>
 <script>
-const api = async (p, o) => { const r = await fetch(p, o ? { headers: { 'content-type': 'application/json' }, ...o } : {}); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; };
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const when = (t) => t ? new Date(t).toLocaleString() : 'never';
+// ?token=... (from a shared link) is stored once and removed from the address bar.
+var qp = new URLSearchParams(location.search).get('token');
+if (qp) { try { localStorage.setItem('ss_token', qp); history.replaceState(null, '', location.pathname); } catch (e) {} }
+function token() { try { return localStorage.getItem('ss_token') || ''; } catch (e) { return ''; } }
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function when(t) { return t ? new Date(t).toLocaleString() : 'never'; }
+function toast(t, kind) { var el = $('toast'); el.textContent = t; el.style.display = 'block'; el.style.borderLeftColor = kind === 'bad' ? 'var(--bad)' : kind === 'warn' ? 'var(--warn)' : 'var(--brand)'; clearTimeout(toast.t); toast.t = setTimeout(function () { el.style.display = 'none'; }, 3200); }
+async function api(path, opts) {
+  opts = opts || {};
+  var headers = { 'content-type': 'application/json' };
+  if (token()) headers['x-sitesentry-token'] = token();
+  var res = await fetch(path, Object.assign({}, opts, { headers: headers }));
+  if (res.status === 401) {
+    var t = prompt('Dashboard token');
+    if (t) { try { localStorage.setItem('ss_token', t); } catch (e) {} return api(path, opts); }
+    throw new Error('token required');
+  }
+  var data = await res.json().catch(function () { return {}; });
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+var editing = false;
 
 async function load() {
-  const sites = await api('/api/sites');
-  document.getElementById('count').textContent = sites.length + ' tracked';
-  document.getElementById('sites').innerHTML = sites.length ? sites.map((s) => \`
-    <div class="site">
-      <h3>\${esc(s.name)} \${s.facet ? '<span class="v"><b>facet</b>' + esc(s.facet) + '</span>' : ''}</h3>
-      <div class="muted">\${esc(s.url)}</div>
-      <div class="muted">\${s.count} items · \${s.ladders} with sizes · \${s.outOfStock} out of stock · checked \${when(s.lastChecked)}</div>
-      \${s.error ? '<div class="err">' + esc(s.error) + '</div>' : '<div class="ok">ok</div>'}
-      \${(s.products || []).map((p) => \`<div class="prod">\${p.url ? '<a href="' + esc(p.url) + '" target="_blank" style="color:inherit">' + esc(p.name) + '</a>' : esc(p.name)}
-        \${p.facets.map((f) => '<span class="v"><b>shelf</b>' + esc(f) + '</span>').join('')}
-        \${p.stock === 'out' ? '<span class="v soldout">out of stock</span>' : ''}
-        \${(p.variants || []).map((v) => '<span class="v' + (v.soldOut ? ' soldout' : '') + '"><b>' + esc(v.label) + '</b>' + esc(v.price) + '</span>').join('') || '<span class="v"><b>price</b>' + esc(p.price || '—') + '</span>'}
-      </div>\`).join('')}
-      \${diffBlock(s)}
-      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-        <button class="ghost" onclick="check('\${esc(s.id)}', false)" title="read the page now, using the cached size ladders">check</button>
-        <button class="ghost" onclick="check('\${esc(s.id)}', true)" title="re-read every product page for sizes and stock, ignoring the 6 h cache">sizes</button>
-        <input type="number" value="\${s.intervalMinutes || 300}" min="300" style="max-width:100px" title="minutes between checks"
-               onchange="patch('\${esc(s.id)}', { intervalMinutes: Number(this.value) })">
-        <button class="ghost" title="pause or resume this site" onclick="patch('\${esc(s.id)}', { enabled: !\${s.enabled !== false} })">\${s.enabled === false ? 'resume' : 'pause'}</button>
-        <button class="ghost" title="stop watching this site and delete its history" onclick="del('\${esc(s.id)}')">remove</button>
-      </div>
-    </div>\`).join('') : '<span class="muted">nothing tracked yet</span>';
+  if (editing) return;
+  try {
+    var st = await api('/api/status');
+    $('status').textContent = st.sites + ' tracked · ' + (st.watching ? 'watching' : 'not watching') + ' · Telegram ' + (st.telegram ? 'on' : 'off') + ' · v' + st.version;
+    var sites = await api('/api/sites');
+    $('sites').innerHTML = sites.length ? sites.map(siteHtml).join('') : '<span class="muted">nothing tracked yet: scan a shop above</span>';
+  } catch (e) { $('sites').innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
 }
 
-async function add() {
-  const url = document.getElementById('url').value.trim();
-  const name = document.getElementById('name').value.trim();
-  if (!url) return setMsg('URL required', true);
-  try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url, name, intervalMinutes: Number(document.getElementById('every').value) || 300 }) }); document.getElementById('url').value = ''; document.getElementById('name').value = ''; setMsg('tracked'); await load(); }
-  catch (e) { setMsg(e.message, true); }
-}
-async function discover() {
-  const url = document.getElementById('url').value.trim();
-  if (!url) return setMsg('paste a URL first', true);
-  setMsg('looking…');
-  try {
-    const r = await api('/api/discover', { method: 'POST', body: JSON.stringify({ url }) });
-    setMsg(r.categories.length + ' found (' + r.via + ')');
-    DISC = r.categories || [];
-    document.getElementById('disc').innerHTML = DISC.length ? '<div style="margin-top:8px">' + DISC.slice(0, 40).map((c, i) => \`<label style="display:flex;gap:8px;align-items:center;margin:4px 0">
-      <input id="dn\${i}" value="\${esc(c.name)}" style="max-width:260px">
-      <span class="muted">\${c.count ?? ''} \${esc(c.url.replace(/^https?:\\/\\/[^/]+/, ''))}</span>
-      <button class="ghost" title="track this category as its own site" onclick="addOne(\${i})">add</button></label>\`).join('') + '</div>' : '';
-  } catch (e) { setMsg(e.message, true); }
-}
-// Each category has its own URL; using the input box tracked the pasted page under a category name.
-let DISC = [];
-async function addOne(i) {
-  const c = DISC[i];
-  if (!c) return setMsg('category not loaded', true);
-  const name = (document.getElementById('dn' + i) || {}).value || c.name;
-  try {
-    await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: c.url, name, facet: c.facet || null, intervalMinutes: Number(document.getElementById('every').value) || 300 }) });
-    setMsg('added ' + name);
-    await load();
-  } catch (e) { setMsg(e.message, true); }
-}
-function diffBlock(s) {
-  const d = s.lastDiff;
+function diffHtml(d) {
   if (!d) return '';
-  const rows = [];
-  for (const p of (d.added || []).slice(0, 6)) rows.push(\`<div class="ok">+ \${esc(p.name)}\${p.price ? ' — ' + esc(p.price) : ''}</div>\`);
-  for (const p of (d.removed || []).slice(0, 6)) rows.push(\`<div class="err">− \${esc(p.name)}</div>\`);
-  for (const p of (d.updated || []).slice(0, 6)) rows.push(\`<div class="muted">\${esc(p.name)}: \${esc(p.oldPrice || '')} → \${esc(p.newPrice || '')}</div>\`);
-  for (const p of (d.renamed || []).slice(0, 6)) rows.push(\`<div class="muted">✏ \${esc(p.was || '')} → \${esc(p.name)}</div>\`);
-  if (!rows.length) return '';
-  return \`<details style="margin-top:6px"><summary class="muted">changes · \${(d.added||[]).length} new · \${(d.removed||[]).length} gone · \${(d.updated||[]).length} price</summary>
-    <div style="margin-top:4px;font-size:12px">\${rows.join('')}</div></details>\`;
+  var parts = [];
+  function list(arr, head, fmt) { if (arr && arr.length) parts.push('<div><b>' + head + ' (' + arr.length + ')</b> ' + arr.slice(0, 6).map(fmt).join(' · ') + (arr.length > 6 ? ' …' : '') + '</div>'); }
+  list(d.added, '🆕 new', function (p) { return esc(p.name) + (p.price ? ' ' + esc(p.price) : ''); });
+  list(d.backInStock, '✅ back', function (p) { return esc(p.name); });
+  list(d.updated, '💸 price', function (p) { return esc(p.name) + ' ' + esc(p.oldPrice) + ' → ' + esc(p.newPrice); });
+  list(d.sizesIn, '✅ sizes back', function (p) { return esc(p.name) + ' ' + esc((p.sizes || []).join(', ')); });
+  list(d.lowStock, '🔻 low stock', function (p) { return esc(p.name) + (p.size ? ' ' + esc(p.size) : '') + ' — ' + p.left + ' left'; });
+  list(d.sizesOut, '⛔ sizes sold out', function (p) { return esc(p.name) + ' ' + esc((p.sizes || []).join(', ')) + ((p.remaining || []).length ? ' (still ' + esc(p.remaining.join(', ')) + ')' : ''); });
+  list(d.soldOut, '⛔ out of stock', function (p) { return esc(p.name) + (p.unlisted ? ' (no longer listed)' : ''); });
+  list(d.removed, '❌ gone', function (p) { return esc(p.name); });
+  return parts.length ? '<div class="change">' + parts.join('') + '</div>' : '';
 }
 
-async function patch(id, body) {
-  try { await api('/api/sites/' + id, { method: 'PATCH', body: JSON.stringify(body) }); setMsg('saved'); await load(); }
-  catch (e) { setMsg(e.message, true); }
+function siteHtml(s) {
+  var prods = (s.products || []).map(function (p) {
+    var sizes = (p.variants || []).map(function (v) { return '<span class="v' + (v.soldOut ? ' soldout' : '') + '"><b>' + esc(v.label) + '</b>' + esc(v.price || '') + (v.left != null && !v.soldOut ? ' · ' + v.left + ' left' : '') + '</span>'; }).join('');
+    var tags = (p.facets || []).map(function (f) { return '<span class="v">' + esc(f) + '</span>'; }).join('');
+    var name = p.url ? '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.name) + '</a>' : esc(p.name);
+    return '<div class="prod">' + name + ' ' + tags + (p.stock === 'out' ? '<span class="v soldout">sold out</span>' : '') + (p.left != null && p.stock !== 'out' ? '<span class="v">' + p.left + ' left</span>' : '') + '<br>'
+      + (sizes || '<span class="v"><b>price</b>' + esc(p.price || '—') + '</span>' + (p.variantsError ? ' <span class="muted">sizes: ' + esc(p.variantsError) + '</span>' : '')) + '</div>';
+  }).join('');
+  var next = s.retryAt ? s.retryAt : (s.lastChecked || 0) + s.intervalMinutes * 60000;
+  return '<div class="site">'
+    + '<h3>' + (s.enabled ? '' : '⏸ ') + esc(s.name) + (s.shortcut ? ' <code>/' + esc(s.shortcut) + '</code>' : '') + (s.facet ? ' <span class="v"><b>shelf</b>' + esc(s.facet) + '</span>' : '') + '</h3>'
+    + '<div class="muted"><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.url) + '</a></div>'
+    + '<div class="muted">' + s.count + ' items · ' + s.ladders + ' with sizes · ' + s.outOfStock + ' sold out · via ' + esc(s.via || '—') + ' · checked ' + when(s.lastChecked) + (s.enabled ? ' · next ' + when(next) : '') + '</div>'
+    + (s.error ? '<div class="err">' + esc(s.error) + '</div>' : '<div class="ok">ok</div>')
+    + (s.lastDiff ? '<div class="muted" style="margin-top:4px">last change ' + when(s.lastChange) + '</div>' + diffHtml(s.lastDiff) : '')
+    + '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">'
+    + '<button class="ghost" onclick="check(\\'' + esc(s.id) + '\\', false)">check</button>'
+    + '<button class="ghost" onclick="check(\\'' + esc(s.id) + '\\', true)" title="re-read every product page for sizes and stock">sizes</button>'
+    + '<button class="ghost" onclick="patch(\\'' + esc(s.id) + '\\', {enabled: ' + (!s.enabled) + '})">' + (s.enabled ? 'pause' : 'resume') + '</button>'
+    + '<select onfocus="editing=true" onblur="editing=false" onchange="editing=false;patch(\\'' + esc(s.id) + '\\', {intervalMinutes: Number(this.value)})">'
+    + [300, 360, 600, 720, 1440].map(function (m) { return '<option value="' + m + '"' + (m === s.intervalMinutes ? ' selected' : '') + '>every ' + (m / 60) + ' h</option>'; }).join('')
+    + (([300, 360, 600, 720, 1440].indexOf(s.intervalMinutes) === -1) ? '<option selected value="' + s.intervalMinutes + '">every ' + s.intervalMinutes + ' min</option>' : '') + '</select>'
+    + '<button class="ghost" onclick="del(\\'' + esc(s.id) + '\\')">remove</button></div>'
+    + (prods ? '<details><summary>what it found (' + s.count + ')</summary>' + prods + '</details>' : '')
+    + '</div>';
 }
 
+// ---------------- scan: the shop's own menu, named for tracking
+var SHOP = null;
+async function scan(prefix) {
+  var u = $('url').value.trim();
+  if (!u) return toast('paste a shop URL first', 'bad');
+  $('msg').textContent = 'reading the shop menu…'; $('tree').innerHTML = ''; SHOP = null;
+  try {
+    var r = await api('/api/tree', { method: 'POST', body: JSON.stringify({ url: u, prefix: prefix || undefined }) });
+    if (r.kind === 'menu') { SHOP = r; return renderMenu(r); }
+    $('msg').textContent = 'menu not readable · crawled ' + r.pages + ' pages';
+    $('tree').innerHTML = r.tree ? crawlNode(r.tree) + trackBar() : '<span class="muted">nothing found — try a category URL and "Track this page"</span>';
+  } catch (e) { $('msg').textContent = e.message; }
+}
+function trackBar() { return '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button onclick="track()">Track ticked</button>'
+  + '<label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="separate" style="width:auto" onchange="markCovered()"> also watch ticked sub-categories separately</label></div>'; }
+function menuNode(n) {
+  var kids = (n.children || []).length ? '<div class="kids">' + n.children.map(menuNode).join('') + '</div>' : '';
+  if (!n.url) return '<div><div class="muted" style="padding:4px 0">▸ ' + esc(n.title || n.label) + '</div>' + kids + '</div>';
+  return '<div data-node="' + esc(n.id) + '"><label><input type="checkbox" class="pick" onchange="markCovered()" data-url="' + esc(n.url) + '" data-name="' + esc(n.name) + '" data-shortcut="' + esc(n.shortcut) + '" data-category="' + esc(n.category || '') + '" data-qualifier="' + esc(n.qualifier || '') + '">'
+    + '<span><b>' + esc(n.name) + '</b> <code>/' + esc(n.shortcut) + '</code>' + (n.count != null ? ' <span class="muted">· ' + n.count + ' items</span>' : '')
+    + '<span class="covered muted" style="display:none"> · covered by the category above</span><br><span class="muted">shop: “' + esc(n.label) + '” · <a href="' + esc(n.url) + '" target="_blank" rel="noopener">open</a></span></span></label>' + kids + '</div>';
+}
+function renderMenu(r) {
+  var visible = r.nodes.filter(function (n) { return !n.hidden; });
+  var hidden = r.nodes.filter(function (n) { return n.hidden; });
+  $('msg').innerHTML = '<b>' + esc(r.siteName) + '</b> · ' + esc(r.lang) + ' · from ' + esc(r.via)
+    + ' · prefix <input id="prefix" value="' + esc(r.prefix) + '" maxlength="4" style="width:64px;display:inline-block;text-transform:uppercase"> <button class="ghost" onclick="scan($(\\'prefix\\').value.trim().toUpperCase())">rename</button>';
+  $('tree').innerHTML = visible.map(menuNode).join('')
+    + (hidden.length ? '<details><summary>not in the shop menu</summary>' + hidden.map(menuNode).join('') + '</details>' : '') + trackBar();
+}
+function crawlNode(n) {
+  var kids = (n.children || []).length ? '<div class="kids">' + n.children.map(crawlNode).join('') + '</div>' : '';
+  return '<div data-node="c"><label><input type="checkbox" class="pick" onchange="markCovered()" data-url="' + esc(n.url) + '" data-name="' + esc(n.name) + '"' + (n.items ? '' : ' disabled') + '><span><b>' + esc(n.name) + '</b> <span class="muted">' + (n.items ? '· ' + n.items + ' items' : '· no items here') + '</span><span class="covered muted" style="display:none"> · covered by the section above</span></span></label>' + kids + '</div>';
+}
+function coveredBy(box) {
+  var el = box.closest('[data-node]');
+  while (el && el.parentElement && (el = el.parentElement.closest('[data-node]'))) {
+    var up = el.querySelector(':scope > label > input.pick');
+    if (up && up.checked) return up;
+  }
+  return null;
+}
+function markCovered() {
+  var sep = $('separate') && $('separate').checked;
+  document.querySelectorAll('#tree input.pick').forEach(function (b) {
+    var tag = b.closest('label').querySelector('.covered');
+    if (tag) tag.style.display = b.checked && !sep && coveredBy(b) ? '' : 'none';
+  });
+}
+async function track() {
+  var sep = $('separate') && $('separate').checked;
+  var picked = Array.prototype.slice.call(document.querySelectorAll('#tree input.pick:checked')).filter(function (b) { return sep || !coveredBy(b); });
+  if (!picked.length) return toast('nothing ticked', 'bad');
+  var ok = 0;
+  for (var i = 0; i < picked.length; i++) {
+    var b = picked[i];
+    // each ticked category is added with ITS OWN url (1.5 posted the pasted URL for every one)
+    try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: b.dataset.url, name: b.dataset.name, shortcut: b.dataset.shortcut || null, category: b.dataset.category || null, qualifier: b.dataset.qualifier || null }) }); ok++; }
+    catch (e) { toast(b.dataset.name + ': ' + e.message, 'bad'); }
+  }
+  toast(ok + ' tracked'); $('tree').innerHTML = ''; $('msg').textContent = ''; load();
+}
+async function addPlain() {
+  var u = $('url').value.trim();
+  if (!u) return toast('URL required', 'bad');
+  try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: u, name: u.replace(/^https?:\\/\\//, '') }) }); toast('tracked'); load(); }
+  catch (e) { toast(e.message, 'bad'); }
+}
 async function check(id, refresh) {
-  setMsg(refresh ? 're-reading sizes…' : 'checking…');
-  try { const r = await api('/api/sites/' + id + '/check', { method: 'POST', body: JSON.stringify({ refresh: !!refresh }) }); setMsg(r.ok ? r.count + ' items' : r.error, !r.ok); await load(); }
-  catch (e) { setMsg(e.message, true); }
+  toast(refresh ? 're-reading sizes… (8 s between product pages)' : 'checking…');
+  try {
+    var r = await api('/api/sites/' + encodeURIComponent(id) + '/check', { method: 'POST', body: JSON.stringify({ refresh: !!refresh }) });
+    toast(r.error ? r.error : r.changed ? (r.alerted === true ? 'change found — alert sent' : r.alerted === false ? 'change found — alert queued' : 'change found (Telegram not set up)') : r.held ? 'fewer products than usual: re-checking in 15 min' : r.first ? 'baseline recorded' : 'no change', r.error ? 'bad' : 'ok');
+  } catch (e) { toast(e.message, 'bad'); }
+  load();
 }
-async function del(id) { if (!confirm('remove ' + id + '?')) return; await api('/api/sites/' + id, { method: 'DELETE' }); await load(); }
-function setMsg(t, bad) { const el = document.getElementById('msg'); el.textContent = t; el.className = bad ? 'err' : 'muted'; }
+async function patch(id, change) { try { await api('/api/sites/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(change) }); load(); } catch (e) { toast(e.message, 'bad'); } }
+async function del(id) { if (!confirm('stop watching ' + id + ' and delete its history?')) return; try { await api('/api/sites/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' }); load(); } catch (e) { toast(e.message, 'bad'); } }
 load();
-// the page loads once and never changed before: a watcher dashboard that shows yesterday's state is useless
-setInterval(() => { load().catch(() => {}); }, 60000);
+setInterval(function () { if (!document.hidden) load(); }, 30000);   // the watcher keeps working; keep the page current
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
 </script>
-<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});</script>
 </body></html>`;
 
 server.listen(PORT, HOST, () => {
-  // start watching unless explicitly disabled: a dashboard that never checks is a list of URLs
-  if (process.env.SITESENTRY_WATCH !== '0') {
-    setInterval(() => { watchOnce().catch((e) => console.error('watch:', e.message)); }, WATCH_MS);
-    watchOnce().catch(() => {});
-  }
-  const chans = channels();
   const shown = HOST === '0.0.0.0' ? '127.0.0.1' : HOST;
-  // print the token, not an empty `?token=` — the point of the link is that it logs you in
-  const link = `http://${shown}:${PORT}${TOKEN ? `/?token=${encodeURIComponent(TOKEN)}` : ''}`;
-  console.log(`SiteSentry dashboard: ${link}${TOKEN ? ' (token required)' : ''}`);
-  console.log(`watching every ${Math.round(WATCH_MS / 1000)}s${chans.length ? ' · alerts: ' + chans.join(', ') : ' · no alert channel configured'}`);
+  const link = `http://${shown}:${PORT}/${TOKEN ? `?token=${encodeURIComponent(TOKEN)}` : ''}`;
+  console.log(`SiteSentry ${VERSION} dashboard: http://${shown}:${PORT}/${TOKEN ? ' (token required; the link below logs this browser in)' : ''}`);
+  if (TOKEN) console.log(`  ${link}`);
+  if (!TOKEN && !/^(127\.|localhost$|::1$)/.test(HOST)) console.log('⚠️  reachable from the network without SITESENTRY_TOKEN: anyone on this network can use it');
+  if (WATCH) { startWatching(); console.log(`watching every 30 s${notifyConfigured() ? ', alerts to Telegram' : ' (Telegram not configured: changes are shown here only)'}`); }
   if (process.argv.includes('--open')) {
     const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
     import('node:child_process').then(({ spawn }) => {
-      try { spawn(opener, [link], { detached: true, stdio: 'ignore', shell: process.platform === 'win32' }).unref(); } catch {}
+      try { spawn(opener, process.platform === 'win32' ? ['""', link] : [link], { detached: true, stdio: 'ignore', shell: process.platform === 'win32' }).unref(); } catch { /* no browser */ }
     });
   }
 });
