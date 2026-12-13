@@ -1,27 +1,204 @@
-// The engine must stand alone: no bot store, no Telegram, no globals.
-import assert from 'node:assert';
-import { mkdtempSync } from 'node:fs';
+// Engine regression tests: every bug fixed in 1.35 has a test here. Zero dependencies.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as Sites from '../lib/sites.mjs';
 
-const file = join(mkdtempSync(join(tmpdir(), 'sentry-')), 'sites.json');
-const data = { sites: [] };
-Sites.addSite(data, { url: 'https://example.com/shop', name: 'Example', intervalMinutes: 300, facet: 'Top Shelf' });
-assert.equal(data.sites.length, 1);
-assert.equal(data.sites[0].facet, 'Top Shelf', 'facet is stored on the site');
+const DIR = mkdtempSync(join(tmpdir(), 'sites-'));
+process.env.SITES_DATA_DIR = DIR;                       // backoff.json goes here, not into the repo
+const Sites = await import('../lib/sites.mjs');
 
-Sites.saveSites(file, data);
-const back = Sites.loadSites(file);
-assert.equal(back.sites[0].name, 'Example', 'round-trips through disk');
+// ---------------------------------------------------------------- a fake shop
+const routes = new Map();
+globalThis.fetch = async (url) => {
+  const hit = routes.get(String(url).replace(/[?&]page=1\b/, ''));
+  const h = typeof hit === 'function' ? hit(url) : hit;
+  if (!h) return new Response('not found', { status: 404 });
+  return new Response(typeof h.body === 'string' ? h.body : JSON.stringify(h.body), { status: h.status || 200, headers: h.headers || {} });
+};
+const shopify = (handle, products) => routes.set(`https://shop.test/collections/${handle}/products.json?limit=250`, { body: { products } });
+const product = (title, handle, variants) => ({ title, handle, variants: variants.map(([t, price, available = true]) => ({ title: t, price, available })) });
+const newSite = (over = {}) => ({ id: 's1', url: 'https://shop.test/collections/weed', name: 'T', deep: false, products: [], intervalMinutes: 300, enabled: true, ...over });
 
-const due = Sites.dueSites(back, Date.now() + 301 * 60000);
-assert.equal(due.length, 1, 'due after its interval');
+// ---------------------------------------------------------------- facets
+test('a shelf-pinned site counts, diffs and stores only its shelf', async () => {
+  shopify('weed', [
+    product('Gelato Top Shelf', 'gelato-top-shelf', [['3.5g', '30']]),
+    product('Runtz Small Bud', 'runtz-small-bud', [['10g', '50']]),
+  ]);
+  const site = newSite({ facet: 'Top Shelf' });
+  const r = await Sites.checkSite(site);
+  assert.equal(r.count, 1, 'was 0 in 1.34: the filter read a field the fresh items never had');
+  assert.deepEqual(site.products.map((p) => p.name), ['Gelato Top Shelf']);
+});
 
-// a failed check must retry sooner than the full interval
-back.sites[0].retryAt = Date.now() - 1;
-assert.equal(Sites.dueSites(back).length, 1, 'retryAt makes it due immediately');
+test('old French facet names still match', async () => {
+  shopify('weed', [product('Purple Hybride', 'purple-hybrid', [['1g', '10']])]);
+  const site = newSite({ facet: 'Hybride' });
+  assert.equal((await Sites.checkSite(site)).count, 1);
+});
 
-assert.equal(typeof Sites.discoverCollections, 'function');
-assert.equal(typeof Sites.changeMessage, 'function');
-console.log('engine: 7 assertions passed');
+// ---------------------------------------------------------------- sizes and stock from the JSON
+test('Shopify sizes and stock are kept, and stock moves alert', async () => {
+  shopify('weed', [product('Gelato', 'gelato', [['3.5g', '30', false], ['10g', '80', false]])]);
+  const site = newSite();
+  await Sites.checkSite(site);
+  assert.equal(site.products[0].stock, 'out');
+  assert.equal(site.products[0].variants.length, 2, 'the JSON ladder is stored, not the old one');
+
+  shopify('weed', [product('Gelato', 'gelato', [['3.5g', '30', true], ['10g', '80', false]])]);
+  const r = await Sites.checkSite(site);
+  assert.equal(r.changed, true);
+  assert.equal(r.diff.backInStock[0].name, 'Gelato');
+  assert.match(Sites.changeMessage(site, r), /back in stock/);
+});
+
+// ---------------------------------------------------------------- half a page is not a mass removal
+test('a sudden drop is re-checked before anything is reported gone', async () => {
+  const many = Array.from({ length: 10 }, (_, i) => product(`P${i}`, `p${i}`, [['1g', '5']]));
+  shopify('weed', many);
+  const site = newSite();
+  await Sites.checkSite(site);
+  shopify('weed', many.slice(0, 3));
+  const held = await Sites.checkSite(site);
+  assert.equal(held.held, true);
+  assert.equal(held.changed, false);
+  assert.equal(site.products.length, 10, 'nothing thrown away yet');
+  const confirmed = await Sites.checkSite(site);
+  assert.equal(confirmed.diff.soldOut.filter((p) => p.unlisted).length, 7, 'still missing the second time: now it is real');
+});
+
+// ---------------------------------------------------------------- alerts
+test('alerts escape shop text and link every product', async () => {
+  shopify('weed', [product('A', 'a', [['1g', '5']])]);
+  const site = newSite({ name: 'Shop <&>' });
+  await Sites.checkSite(site);
+  shopify('weed', [product('A', 'a', [['1g', '5']]), product('Runtz <3 & co', 'runtz', [['1g', '9']])]);
+  const msg = Sites.changeMessage(site, await Sites.checkSite(site));
+  assert.match(msg, /Shop &lt;&amp;&gt;/);
+  assert.match(msg, /Runtz &lt;3 &amp; Co|Runtz &lt;3 &amp; co/);
+  assert.match(msg, /href="https:\/\/shop\.test\/products\/runtz"/, 'new items link to their page (the URL was dropped by the diff before)');
+});
+
+// ---------------------------------------------------------------- the file on disk
+test('a damaged sites.json is never replaced by an empty list', () => {
+  const f = join(DIR, 'sites.json');
+  Sites.saveSites(f, { sites: [{ id: 'a' }] });
+  Sites.saveSites(f, { sites: [{ id: 'a' }, { id: 'b' }] });
+  assert.ok(existsSync(`${f}.bak`));
+  writeFileSync(f, '{"sites": [ {"id": "a"');            // power cut mid-write
+  assert.deepEqual(Sites.loadSites(f).sites.map((x) => x.id), ['a'], 'falls back to the last good copy');
+  writeFileSync(`${f}.bak`, 'garbage');
+  assert.throws(() => Sites.loadSites(f), /unreadable/);
+  assert.deepEqual(Sites.loadSites(join(DIR, 'missing.json')), { sites: [] }, 'a missing file is just empty');
+});
+
+test('a slow check does not undo edits made meanwhile', () => {
+  const f = join(DIR, 'merge.json');
+  Sites.saveSites(f, { sites: [{ id: 'a', name: 'Old', intervalMinutes: 300, products: [] }, { id: 'b', name: 'B' }] });
+  const checked = { id: 'a', name: 'Old', intervalMinutes: 300, products: [{ name: 'x' }], lastChecked: 5 };
+  // meanwhile the dashboard renamed "a", changed its interval and added "c"
+  const live = Sites.loadSites(f);
+  live.sites[0].name = 'New'; live.sites[0].intervalMinutes = 600; live.sites.push({ id: 'c' });
+  Sites.saveSites(f, live);
+  Sites.storeCheckedSite(f, checked);
+  const after = JSON.parse(readFileSync(f, 'utf8'));
+  assert.deepEqual(after.sites.map((x) => x.id), ['a', 'b', 'c']);
+  assert.equal(after.sites[0].name, 'New');
+  assert.equal(after.sites[0].intervalMinutes, 600);
+  assert.equal(after.sites[0].products.length, 1, 'the check result is still stored');
+  // a site deleted during its check is not brought back
+  Sites.saveSites(f, { sites: [] });
+  assert.equal(Sites.storeCheckedSite(f, checked), null);
+});
+
+// ---------------------------------------------------------------- WooCommerce
+test('WooCommerce: the category, not the whole shop, with sizes from the API', async () => {
+  const api = 'https://woo.test/en/wp-json/wc/store/v1';
+  routes.set(`${api}/products/categories?per_page=100`, { body: [{ id: 7, slug: 'thca-flowers', permalink: 'https://woo.test/en/product-category/thca-flowers/' }] });
+  routes.set(`${api}/products?per_page=100&category=7`, { body: [{
+    id: 1, name: 'THCA Flower Gelato 41 &#8211; 23.87% Natural, Grade AAAA', permalink: 'https://woo.test/en/product/gelato-41/',
+    prices: { price: '910', currency_minor_unit: 2 }, is_in_stock: true,
+    attributes: [{ terms: [{ slug: '3-5g-1-8oz', name: '3.5g (1/8oz)' }, { slug: '28g-1oz', name: '28g (1oz)' }] }],
+    variations: [{ id: 11, attributes: [{ value: '3-5g-1-8oz' }] }, { id: 12, attributes: [{ value: '28g-1oz' }] }],
+  }] });
+  routes.set(`${api}/products?type=variation&include=11,12&per_page=100`, { body: [
+    { id: 11, prices: { price: '2263', currency_minor_unit: 2 }, is_in_stock: true },
+    { id: 12, prices: { price: '14250', currency_minor_unit: 2 }, is_in_stock: false },
+  ] });
+  const site = newSite({ id: 'w', url: 'https://woo.test/en/product-category/thca-flowers/', deep: true });
+  const r = await Sites.checkSite(site);
+  assert.equal(r.via, 'woo-store');
+  const p = site.products[0];
+  assert.equal(p.name, 'THCA Flower Gelato 41 – 23.87% Natural, Grade AAAA');
+  assert.deepEqual(p.variants, [
+    { label: '3.5g (1/8oz)', price: '22,63 €', soldOut: false },
+    { label: '28g (1oz)', price: '142,50 €', soldOut: true },
+  ]);
+  assert.ok(p.variantsAt, 'complete: no product page needs opening');
+  assert.equal(Sites.wooCategorySlug('https://shop.fr/categorie-produit/fleurs/indoor/'), 'indoor');
+});
+
+// ---------------------------------------------------------------- shortcuts chosen by the scan
+test('the scan shortcut is kept, and made unique when taken', () => {
+  const data = { sites: [] };
+  Sites.addSite(data, { url: 'https://g.test/collections/weed-thca', name: 'GV Flower Δ-9 (fleurs)', shortcut: 'gvflt' });
+  Sites.addSite(data, { url: 'https://g.test/collections/other', name: 'GV Flower Δ-9 · Other', shortcut: 'gvflt' });
+  assert.deepEqual(data.sites.map((x) => x.shortcut), ['gvflt', 'gvflt2']);
+});
+
+// ---------------------------------------------------------------- stock, the way people mean it
+test('a product that disappears is "out of stock", and its return is "back in stock", not "new"', async () => {
+  shopify('weed', [product('Purple Punch', 'purple-punch', [['1g', '10']]), product('Gelato', 'gelato', [['1g', '9']])]);
+  const site = newSite();
+  await Sites.checkSite(site);
+  shopify('weed', [product('Gelato', 'gelato', [['1g', '9']])]);
+  const gone = await Sites.checkSite(site);
+  assert.equal(gone.diff.soldOut[0].name, 'Purple Punch');
+  assert.equal(gone.diff.soldOut[0].unlisted, true);
+  const msg = Sites.changeMessage(site, gone);
+  assert.match(msg, /out of stock/);
+  assert.match(msg, /no longer listed/);
+  assert.doesNotMatch(msg, /gone/);
+  shopify('weed', [product('Purple Punch', 'purple-punch', [['1g', '10']]), product('Gelato', 'gelato', [['1g', '9']])]);
+  const back = await Sites.checkSite(site);
+  assert.equal(back.diff.added.length, 0, 'not "new"');
+  assert.equal(back.diff.backInStock[0].name, 'Purple Punch');
+});
+
+test('one size selling out is reported with the sizes still available', async () => {
+  shopify('weed', [product('Purple Punch', 'purple-punch', [['3.5g', '30'], ['5g', '40'], ['10g', '70']])]);
+  const site = newSite();
+  await Sites.checkSite(site);
+  shopify('weed', [product('Purple Punch', 'purple-punch', [['3.5g', '30'], ['5g', '40'], ['10g', '70', false]])]);
+  const r = await Sites.checkSite(site);
+  assert.deepEqual(r.diff.sizesOut, [{ name: 'Purple Punch', url: 'https://shop.test/products/purple-punch', sizes: ['10g'], remaining: ['3.5g', '5g'] }]);
+  assert.match(Sites.changeMessage(site, r), /10g sold out · still: 3\.5g, 5g/);
+  shopify('weed', [product('Purple Punch', 'purple-punch', [['3.5g', '30'], ['5g', '40'], ['10g', '70']])]);
+  const back = await Sites.checkSite(site);
+  assert.deepEqual(back.diff.sizesIn[0].sizes, ['10g']);
+});
+
+test('"only N left": WooCommerce numbers and product-page small print', async () => {
+  const api = 'https://low.test/wp-json/wc/store/v1';
+  routes.set(`${api}/products/categories?per_page=100`, { body: [{ id: 3, slug: 'fleurs', permalink: 'https://low.test/product-category/fleurs/' }] });
+  const stockAt = (left) => routes.set(`${api}/products?per_page=100&category=3`, { body: [{
+    id: 1, name: 'Purple Punch', permalink: 'https://low.test/product/purple-punch/', prices: { price: '1000', currency_minor_unit: 2 }, is_in_stock: true,
+    attributes: [{ terms: [{ slug: '10g', name: '10g' }] }], variations: [{ id: 9, attributes: [{ value: '10g' }] }],
+  }] }) && routes.set(`${api}/products?type=variation&include=9&per_page=100`, { body: [{ id: 9, prices: { price: '7000', currency_minor_unit: 2 }, is_in_stock: true, low_stock_remaining: left }] });
+  stockAt(null);
+  const site = newSite({ id: 'low', url: 'https://low.test/product-category/fleurs/' });
+  await Sites.checkSite(site);
+  stockAt(1);
+  const r = await Sites.checkSite(site);
+  assert.deepEqual(r.diff.lowStock, [{ name: 'Purple Punch', url: 'https://low.test/product/purple-punch/', size: '10g', left: 1 }]);
+  assert.match(Sites.changeMessage(site, r), /low stock[\s\S]*10g — 1 left/);
+  assert.equal((await Sites.checkSite(site)).changed, false, 'said once, not on every check');
+
+  assert.equal(Sites.detectLeft('<p class="small">Plus que 1 en stock</p>'), 1);
+  assert.equal(Sites.detectLeft('<span>Only 2 left!</span>'), 2);
+  assert.equal(Sites.detectLeft('Nur noch 3 Stück auf Lager'), 3);
+  assert.equal(Sites.detectLeft('Quedan 4 unidades'), 4);
+  assert.equal(Sites.detectLeft('250 in stock'), null);
+});

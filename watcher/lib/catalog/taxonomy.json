@@ -1,0 +1,464 @@
+{
+  "_doc": "One dictionary for every shop. Labels are normalised before matching: lowercase, accents and emoji removed, Δ becomes 'delta', punctuation becomes spaces ('PRÉ-ROLL' -> 'pre roll', 'Blüten' -> 'bluten', 'Öle' -> 'ole'). FIRST category that matches wins, so specific rules sit above general ones. Add a shop's odd wording here, not in code.",
+  "categories": [
+    {
+      "key": "flower-hash",
+      "code": "fh",
+      "names": {
+        "en": "Flower & Hash",
+        "fr": "fleurs & résines",
+        "de": "Blüten & Haschisch"
+      },
+      "match": "\\bfleurs? (et )?(resines?|hash)\\b|\\bbluten (und )?(hasch(isch)?|harz)\\b|\\bflowers? (and )?hash\\b"
+    },
+    {
+      "key": "concentrate-acc",
+      "code": "ca",
+      "names": {
+        "en": "Concentrate accessories",
+        "fr": "accessoires concentrés",
+        "de": "Konzentrat-Zubehör"
+      },
+      "match": "\\baccessoires? concentres?\\b|\\b(konzentrat|dab) ?zubehor\\b|\\b(dab|concentrate) accessor"
+    },
+    {
+      "key": "charcoal-filters",
+      "code": "cf",
+      "names": {
+        "en": "Charcoal filters",
+        "fr": "filtres à charbon",
+        "de": "Aktivkohlefilter"
+      },
+      "match": "\\bcharbon\\b|\\baktivkohle|\\b(charcoal|carbon) filters?\\b"
+    },
+    {
+      "key": "filter-tips",
+      "code": "ft",
+      "names": {
+        "en": "Filter tips",
+        "fr": "filtres & tips",
+        "de": "Filtertips"
+      },
+      "match": "\\btoncar\\b|^filtres?\\b|\\bfilter ?tips?\\b|^filters?\\b|^tips$"
+    },
+    {
+      "key": "papers",
+      "code": "rp",
+      "names": {
+        "en": "Rolling papers",
+        "fr": "feuilles à rouler",
+        "de": "Blättchen"
+      },
+      "match": "\\bfeuilles? a rouler\\b|^feuilles?\\b|\\bblattchen\\b|\\brolling papers?\\b|^papers?$"
+    },
+    {
+      "key": "cones",
+      "code": "co",
+      "names": {
+        "en": "Cones",
+        "fr": "cônes",
+        "de": "Cones"
+      },
+      "match": "^cones?$|\\bpre ?rolled cones?\\b"
+    },
+    {
+      "key": "rolls",
+      "code": "ro",
+      "names": {
+        "en": "Rolls",
+        "fr": "rolls",
+        "de": "Rolls"
+      },
+      "match": "^rolls?$"
+    },
+    {
+      "key": "trays",
+      "code": "tr",
+      "names": {
+        "en": "Trays",
+        "fr": "plateaux",
+        "de": "Drehtabletts"
+      },
+      "match": "\\bplateaux?\\b|\\b(dreh)?tabletts?\\b|\\btrays?\\b"
+    },
+    {
+      "key": "ashtrays",
+      "code": "at",
+      "names": {
+        "en": "Ashtrays",
+        "fr": "cendriers",
+        "de": "Aschenbecher"
+      },
+      "match": "\\bcendriers?\\b|\\baschenbecher\\b|\\bashtrays?\\b"
+    },
+    {
+      "key": "grinders",
+      "code": "gr",
+      "names": {
+        "en": "Grinders",
+        "fr": "grinders",
+        "de": "Grinder"
+      },
+      "match": "\\bgrinders?\\b|\\bmoulins?\\b|\\bmuhlen?\\b"
+    },
+    {
+      "key": "lighters",
+      "code": "li",
+      "names": {
+        "en": "Lighters",
+        "fr": "briquets",
+        "de": "Feuerzeuge"
+      },
+      "match": "\\bbriquets?\\b|\\bclipper\\b|\\bfeuerzeuge?\\b|\\blighters?\\b"
+    },
+    {
+      "key": "scales",
+      "code": "sc",
+      "names": {
+        "en": "Scales",
+        "fr": "balances",
+        "de": "Waagen"
+      },
+      "match": "\\bbalances?\\b|\\bwaagen?\\b|\\bscales?\\b"
+    },
+    {
+      "key": "gifts",
+      "code": "gf",
+      "names": {
+        "en": "Gifts & deco",
+        "fr": "déco & cadeaux",
+        "de": "Geschenke & Deko"
+      },
+      "match": "\\bdeco\\b|\\bcadeaux?\\b|\\bgeschenke?\\b|\\bdeko\\b|\\bgifts?\\b"
+    },
+    {
+      "key": "bags",
+      "code": "bg",
+      "names": {
+        "en": "Bags & pouches",
+        "fr": "sachets & pochons",
+        "de": "Tütchen"
+      },
+      "match": "\\bpochons?\\b|\\bsachets?\\b|\\btutchen\\b|\\bbeutel\\b|\\bbaggies\\b|\\bpouch(es)?\\b"
+    },
+    {
+      "key": "vaporizers",
+      "code": "vz",
+      "names": {
+        "en": "Vaporizers",
+        "fr": "vaporisateurs",
+        "de": "Vaporizer"
+      },
+      "match": "\\bvaporisateurs?\\b|\\bverdampfer\\b|\\bvapori[sz]ers?\\b"
+    },
+    {
+      "key": "accessories",
+      "code": "ac",
+      "names": {
+        "en": "Accessories",
+        "fr": "accessoires",
+        "de": "Zubehör"
+      },
+      "match": "\\baccessoires?\\b|\\bzubehor\\b|\\baccessor(y|ies)\\b|\\bheadshop\\b"
+    },
+    {
+      "key": "small-bud",
+      "code": "sb",
+      "names": {
+        "en": "Small buds",
+        "fr": "small buds",
+        "de": "Small Buds"
+      },
+      "match": "\\bsmall ?buds?\\b|^smalls$|\\bpetites? tetes?\\b"
+    },
+    {
+      "key": "flower",
+      "code": "fl",
+      "names": {
+        "en": "Flower",
+        "fr": "fleurs",
+        "de": "Blüten"
+      },
+      "match": "\\bfleurs?\\b|\\bweed\\b|\\bherbes?\\b|\\btetes?\\b|\\bbluten?\\b|\\bgras\\b|\\bflowers?\\b|^buds?$"
+    },
+    {
+      "key": "hash",
+      "code": "ha",
+      "names": {
+        "en": "Hash",
+        "fr": "résines",
+        "de": "Haschisch"
+      },
+      "match": "\\bresines?\\b|\\bhash(ish)?\\b|\\bhasch(isch)?\\b|\\bharz\\b|\\bresins?\\b|\\brosin\\b"
+    },
+    {
+      "key": "preroll",
+      "code": "pr",
+      "names": {
+        "en": "Pre-rolls",
+        "fr": "pré-roulés",
+        "de": "Joints"
+      },
+      "match": "\\bpre ?roul|\\bpre ?rolls?\\b|\\bprerolls?\\b|\\bvorgedreht|\\bjoints?\\b"
+    },
+    {
+      "key": "vape",
+      "code": "vp",
+      "names": {
+        "en": "Vapes & carts",
+        "fr": "cartouches & vapes",
+        "de": "Vapes & Kartuschen"
+      },
+      "match": "\\bcartouches?\\b|\\bkartuschen?\\b|\\bcart(ridge|dige)?s?\\b|\\bvapes?\\b|\\bvape ?pens?\\b|\\bpuffs?\\b|\\bdisposables?\\b"
+    },
+    {
+      "key": "concentrate",
+      "code": "cn",
+      "names": {
+        "en": "Concentrates",
+        "fr": "concentrés",
+        "de": "Konzentrate"
+      },
+      "match": "\\bconcentres?\\b|\\bextractions?\\b|\\bkonzentrate?\\b|\\bextrakte?\\b|\\bconcentrates?\\b|\\bextracts?\\b|\\bwax\\b|\\bshatter\\b|\\bdabs?\\b"
+    },
+    {
+      "key": "edible",
+      "code": "ed",
+      "names": {
+        "en": "Edibles",
+        "fr": "alimentation",
+        "de": "Esswaren"
+      },
+      "match": "\\balimentations?\\b|\\bcomestibles?\\b|\\bgourmandises?\\b|\\besswaren\\b|\\bfruchtgummis?\\b|\\bedibles?\\b|\\bgumm(y|ies)\\b"
+    },
+    {
+      "key": "oil",
+      "code": "oi",
+      "names": {
+        "en": "Oils",
+        "fr": "huiles",
+        "de": "Öle"
+      },
+      "match": "\\bhuiles?\\b|^ole$|\\boele?\\b|\\boils?\\b|\\btinctures?\\b"
+    },
+    {
+      "key": "shisha",
+      "code": "sh",
+      "names": {
+        "en": "Shisha",
+        "fr": "chicha",
+        "de": "Shisha"
+      },
+      "match": "\\bchichas?\\b|\\bshishas?\\b|\\bhookah\\b"
+    },
+    {
+      "key": "cosmetic",
+      "code": "cm",
+      "names": {
+        "en": "Cosmetics",
+        "fr": "cosmétiques",
+        "de": "Kosmetik"
+      },
+      "match": "\\bcosmetiques?\\b|\\bkosmetik\\b|\\bcosmetics?\\b|\\bskin ?care\\b"
+    },
+    {
+      "key": "seeds",
+      "code": "sd",
+      "names": {
+        "en": "Seeds",
+        "fr": "graines",
+        "de": "Samen"
+      },
+      "match": "\\bgraines?\\b|\\bsamen\\b|\\bseeds?\\b"
+    },
+    {
+      "key": "packs",
+      "code": "pk",
+      "names": {
+        "en": "Packs",
+        "fr": "packs",
+        "de": "Pakete"
+      },
+      "match": "\\bpacks?\\b|\\bcoffrets?\\b|\\bpakete?\\b|\\bbundles?\\b"
+    },
+    {
+      "key": "deals",
+      "code": "dl",
+      "names": {
+        "en": "Deals",
+        "fr": "promos",
+        "de": "Angebote"
+      },
+      "match": "\\bdeals?\\b|\\bpromos?(tions?)?\\b|\\bsoldes\\b|\\bdestockage\\b|\\bangebote?\\b|\\baktionen?\\b|\\bsale\\b|\\bclearance\\b"
+    },
+    {
+      "key": "new",
+      "code": "nw",
+      "names": {
+        "en": "New",
+        "fr": "nouveautés",
+        "de": "Neuheiten"
+      },
+      "match": "\\bnouveautes?\\b|\\bneuheiten\\b|\\bnew arrivals?\\b|^new$|^neu$"
+    },
+    {
+      "key": "all",
+      "code": "al",
+      "names": {
+        "en": "All products",
+        "fr": "tous les produits",
+        "de": "Alle Produkte"
+      },
+      "match": "\\bproduits?\\b|\\bcatalogue\\b|\\bprodukte?\\b|\\bsortiment\\b|\\bproducts?\\b|\\bshop all\\b"
+    }
+  ],
+  "qualifiers": [
+    {
+      "key": "d9",
+      "label": "Δ-9",
+      "code": "t",
+      "match": "\\bdelta ?9\\b|\\bd9\\b|\\b9 thc\\b"
+    },
+    {
+      "key": "thca",
+      "label": "THCA",
+      "code": "t",
+      "match": "\\bthca\\b"
+    },
+    {
+      "key": "hhc",
+      "label": "HHC",
+      "code": "h",
+      "match": "\\bhhc[po]?\\b"
+    },
+    {
+      "key": "cbd",
+      "label": "CBD",
+      "code": "c",
+      "match": "\\bcbd\\b"
+    },
+    {
+      "key": "thc",
+      "label": "THC",
+      "code": "t",
+      "match": "\\bthc\\b"
+    }
+  ],
+  "grades": [
+    {
+      "key": "AAAAA",
+      "label": "AAAAA",
+      "match": "\\ba{5}\\+*"
+    },
+    {
+      "key": "AAAA+++",
+      "label": "AAAA+++",
+      "match": "\\ba{4}\\+{2,}"
+    },
+    {
+      "key": "AAAA+",
+      "label": "AAAA+",
+      "match": "\\ba{4}\\+"
+    },
+    {
+      "key": "AAAA",
+      "label": "AAAA",
+      "match": "\\ba{4}(?![a+])"
+    },
+    {
+      "key": "AAA+",
+      "label": "AAA+",
+      "match": "\\ba{3}\\+"
+    },
+    {
+      "key": "AAA",
+      "label": "AAA",
+      "match": "\\ba{3}(?![a+])"
+    },
+    {
+      "key": "top",
+      "label": "Top Shelf",
+      "match": "\\btop[ -]?shelf\\b|\\bhaut de gamme\\b"
+    },
+    {
+      "key": "exotic",
+      "label": "Exotic",
+      "match": "\\bexotics?\\b"
+    }
+  ],
+  "formats": [
+    {
+      "key": "small-bud",
+      "label": "Small Bud",
+      "match": "\\bsmall[ -]?buds?\\b|(^|\\s)s\\.\\s?b\\.|\\bsmalls\\b|\\bpetites? tetes?\\b"
+    },
+    {
+      "key": "popcorn",
+      "label": "Popcorn",
+      "match": "\\bpop[ -]?corn\\b"
+    },
+    {
+      "key": "trim",
+      "label": "Trim",
+      "match": "\\btrim\\b|\\bshake\\b|\\bbriselures?\\b"
+    },
+    {
+      "key": "frozen",
+      "label": "Frozen",
+      "match": "\\bfrozen\\b|\\bfresh frozen\\b"
+    },
+    {
+      "key": "pack",
+      "label": "Pack",
+      "match": "\\bpack\\b|\\bcoffret\\b|\\bbundle\\b"
+    }
+  ],
+  "cultivation": [
+    {
+      "key": "indoor",
+      "label": "Indoor",
+      "match": "\\bindoor\\b|\\binterieur\\b"
+    },
+    {
+      "key": "greenhouse",
+      "label": "Greenhouse",
+      "match": "\\bgreen ?house\\b|\\bsous serre\\b|\\bgewachshaus\\b"
+    },
+    {
+      "key": "outdoor",
+      "label": "Outdoor",
+      "match": "\\boutdoor\\b|\\bplein air\\b|\\bfreiland\\b"
+    }
+  ],
+  "strainTypes": [
+    {
+      "key": "indica",
+      "label": "Indica",
+      "match": "\\bindica\\b"
+    },
+    {
+      "key": "sativa",
+      "label": "Sativa",
+      "match": "\\bsativa\\b"
+    },
+    {
+      "key": "hybrid",
+      "label": "Hybrid",
+      "match": "\\bhybrid[e]?\\b"
+    }
+  ],
+  "noise": "\\b(fleurs?|flowers?|bluten|weed|thca|thc|cbd|hhc|delta 9|d9|delta|usa|france|eu|premium|indoor|outdoor|greenhouse|top shelf|small buds?|aaaaa|aaaa|aaa|achat|buy|kaufen|nouveau|new|neu)\\b",
+  "infoPages": "\\b(qui sommes nous|about|ueber uns|uber uns|contact|kontakt|blog|news|faq|livraison|shipping|versand|cgv|terms|agb|mentions|impressum|legal|privacy|datenschutz|confidentialite|account|compte|konto|login|cart|panier|warenkorb|checkout|wishlist|search|recherche|suche|accueil|home|startseite|installer|telecharge|download|application|reviews?|avis|fidelite|loyalty)\\b",
+  "process": [
+    {
+      "key": "infused",
+      "label": "Infused",
+      "match": "\\binfused\\b|\\binfusee?\\b|\\bpulverise"
+    },
+    {
+      "key": "natural",
+      "label": "Natural",
+      "match": "\\bnatural\\b|\\bnaturel(le)?\\b|\\bnaturlich\\b|\\bsans infusion\\b"
+    }
+  ]
+}

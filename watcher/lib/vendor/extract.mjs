@@ -1,4 +1,4 @@
-// vendored from GeeNuTz/SiteSentry watcher/extract.mjs — keep in sync with that file
+// Shared engine file: identical in madame-haze (bot/lib) and SiteSentry (watcher/lib).
 
 /**
  * Deterministic product extraction.
@@ -254,6 +254,38 @@ export function detectStock(html) {
 // WooCommerce stores the whole variation matrix in a data attribute on the form:
 // data-product_variations="[{...}]". That is the authoritative ladder (label + price + stock),
 // and it is what the "How much" dropdown is built from client-side.
+// Some WooCommerce themes ship a bundle widget instead of `data-product_variations`: a JSON map
+// {"14674":{"label":"14g (1/2oz)","price":174.9,"regular":199.9,"attrs":{...}}}. The payload is
+// HTML-escaped, so look for the escaped form first and the plain one second.
+function fromWooBundleJson(html) {
+  const out = [];
+  const seen = new Set();
+  const patterns = [
+    /&quot;label&quot;:&quot;([^&]+?)&quot;,&quot;price&quot;:([0-9.]+)/g,
+    /"label"\s*:\s*"([^"]+)"\s*,\s*"price"\s*:\s*([0-9.]+)/g,
+  ];
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(html))) {
+      const label = decodeEntities(m[1]).replace(/\\\//g, '/').trim();
+      const price = Number(m[2]);
+      if (!label || !Number.isFinite(price) || price <= 0) continue;
+      const key = label.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        name: label,
+        label,
+        price: `${price.toFixed(2).replace('.', ',')} €`,
+        soldOut: false,
+        source: 'woo-bundle-json',
+      });
+    }
+    if (out.length) break;
+  }
+  return out;
+}
+
 function fromWooVariations(html) {
   const attr = html.match(/data-product_variations\s*=\s*"([\s\S]*?)"/i);
   if (!attr) return [];
@@ -263,10 +295,33 @@ function fromWooVariations(html) {
   let arr;
   try { arr = JSON.parse(json); } catch { return []; }
   if (!Array.isArray(arr)) return [];
+  const pretty = (() => {
+    const map = new Map();
+    const sel = html.match(/<select[^>]*name="attribute_pa_poids"[^>]*>([\s\S]*?)<\/select>/i);
+    if (sel) {
+      const re = /<option[^>]*value="([^"]+)"[^>]*>([^<]+)</gi;
+      let m;
+      while ((m = re.exec(sel[1]))) map.set(m[1].toLowerCase(), decodeEntities(m[2]).trim());
+    }
+    return map;
+  })();
+  const humanise = (raw) => {
+    let x = String(raw || '').trim();
+    if (!x) return x;
+    // 3-5g → 3.5g ; 1-2oz stays a fraction
+    x = x.replace(/(\d)-(\d)g\b/i, '$1.$2g');
+    // trailing "-1-2oz" / "-1oz" is a fraction / weight in ounces
+    x = x.replace(/-(\d+)-(\d+)oz\b/i, ' ($1/$2oz)');
+    x = x.replace(/-(\d+)oz\b/i, ' ($1oz)');
+    // "14g-1-2oz" → "14g (1/2oz)" needs a space before the parenthesis
+    x = x.replace(/(\dg)\s*\(/i, '$1 (');
+    return x.replace(/\s+/g, ' ').trim();
+  };
   const out = [];
   for (const v of arr) {
     const attrs = v.attributes && typeof v.attributes === 'object' ? Object.values(v.attributes).filter(Boolean) : [];
-    const label = attrs.length ? attrs.join(' / ') : (v.sku || '');
+    const labels = attrs.map((a) => pretty.get(String(a).toLowerCase()) || humanise(a));
+    const label = labels.length ? labels.join(' / ') : (v.sku || '');
     if (!label) continue;
     const price = v.display_price !== undefined ? Number(v.display_price) : (v.display_regular_price !== undefined ? Number(v.display_regular_price) : null);
     out.push({
@@ -283,6 +338,8 @@ function fromWooVariations(html) {
 export function extractVariants(html) {
   const embedded = fromEmbeddedVariants(html);
   if (embedded.length >= 1) return embedded;
+  const bundle = fromWooBundleJson(html);
+  if (bundle.length >= 1) return bundle;
   const woo = fromWooVariations(html);
   if (woo.length >= 1) return woo;
   const buttons = fromQuantityButtons(html);
@@ -445,30 +502,38 @@ function fromWooCommerce(html, baseUrl) {
   return out;
 }
 
-// Some shops do not split their catalogue into pages at all: the "categories" are filter
-// buttons over one listing (Leaf Gold: Top Shelf / AAAA+ / Small Bud / Hash / Indica / Sativa /
-// Hybride). There is no URL to fetch, but the facet is written into the product name and slug,
-// so it can be recovered and shown instead of pretending the section is unreachable.
-const FACETS = [
-  ['Top Shelf', /\btop[\s-]?shelf\b/i],
-  ['AAAA+', /\baaaa\b/i],
-  ['Small Bud', /\bsmall[\s-]?bud\b/i],
-  ['Hash', /\bhash\b/i],
-  ['Indica', /\bindica\b/i],
-  ['Sativa', /\bsativa\b/i],
-  ['Hybride', /\bhybrid|hybride\b/i],
-];
+// Some shops do not split their catalogue into pages at all: the "categories" are filter buttons
+// over one listing (Leaf Gold: Top Shelf / AAAA+ / Small Bud / Hash / Indica / Sativa / Hybrid).
+// The facet is written into the product name or slug, so it is recovered from there.
+//
+// The labels come from lib/catalog/taxonomy.json (grades, formats, strain types, infused/natural),
+// the same dictionary the dashboard and alerts use. The old list here tagged every "AAAA" product
+// as "AAAA+" and every "Hybride" as French only; it now says exactly what the shop wrote.
+import { productTraits } from '../catalog/classify.mjs';
+
+const FACET_ALIASES = { hybride: 'Hybrid', hybrid: 'Hybrid', 'aaaa+': 'AAAA+', 'top shelf': 'Top Shelf', 'small bud': 'Small Bud' };
+
+/** A stored facet ('Hybride' from older versions) compared with today's labels. */
+export function sameFacet(a, b) {
+  const n = (x) => FACET_ALIASES[String(x || '').toLowerCase()] || String(x || '');
+  return n(a).toLowerCase() === n(b).toLowerCase();
+}
 
 export function deriveFacets(name, url = '') {
-  const hay = `${name || ''} ${url || ''}`;
-  return FACETS.filter(([, re]) => re.test(hay)).map(([label]) => label);
+  const t = productTraits(name || '', url || '');
+  const out = [t.grade, t.format, t.strain, t.process].filter(Boolean);
+  if (/\bhash|\bresine|\bhasch|\bharz\b|\bdry ?sift|\brosin\b/i.test(`${name || ''} ${url || ''}`)) out.push('Hash');
+  return [...new Set(out)];
 }
 
 export function extractProducts(html, baseUrl = '') {
   if (!html || typeof html !== 'string') return { items: [], via: 'empty' };
-  const opts = fromOptions(html);
-  if (opts.length > 1) return { items: opts, via: 'options' };
+  // A <select> of priced sizes means "one product page". On a category page a quick-view size
+  // picker looks the same, and used to replace the whole listing with one product's sizes.
+  // So options only win when the page has no real listing (JSON-LD list or WooCommerce cards).
   const ld = fromJsonLd(html);
+  const opts = fromOptions(html);
+  if (opts.length > 1 && ld.length < 2 && fromWooCommerce(html, baseUrl).length < 2) return { items: opts, via: 'options' };
   if (ld.length) return { items: ld, via: 'json-ld' };
   const meta = fromMeta(html);
   if (meta.length) return { items: meta, via: 'meta' };

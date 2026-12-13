@@ -1,12 +1,12 @@
 {
   "name": "sitesentry-watcher",
-  "version": "1.7.2",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "description": "Standalone site watcher: engine, dashboard, desktop shell",
   "scripts": {
     "check": "node --check serve.mjs && node --check cli.mjs && node --check lib/sites.mjs",
-    "test": "node --test test/ && node test/engine.mjs",
+    "test": "node --test test/*.mjs && node test/engine.mjs",
     "start": "node cli.mjs check",
     "list": "node cli.mjs list",
     "serve": "node serve.mjs",

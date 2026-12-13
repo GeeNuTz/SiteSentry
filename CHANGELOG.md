@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.8.0] - 2026-12-13
+
+### 🚀 The bot's engine, plus a dashboard that watches
+
+The shared engine from Madame Haze 1.35.0 is now in `watcher/lib/` — the same code, one copy:
+
+- **catalogue brain** (`lib/catalog/`): categories read from the shop's own menu at any depth, named
+  `GV Flower Δ-9 (fleurs)`, with stable shortcuts; products named without the grade/percent tail, `AAAA` kept as written,
+  sizes `3-5g-1-8oz` → `3.5 g`, `€/g` per size
+- **WooCommerce Store API** for sizes, so Delta-lab arrives complete instead of "sizes pending"
+- **stock events**: unlisted → out of stock, relisted → back in stock, per-size sold out, `only N left` where the source
+  proves it
+- **39 new tests** (`test/catalog.mjs`, fixtures from Golden Vibe and Leaf Gold), suite now 57 assertions
+- the loader keeps a **damaged `sites.json`** instead of silently continuing on an older backup — the bug that lost
+  eleven delta-lab sites on the bot
+- dashboard, watch loop, notifier and `PATCH` from 1.7.x are unchanged and still work
+
 ## [1.7.2] - 2026-12-13
 
 ### 🐛 The token link printed nothing to click

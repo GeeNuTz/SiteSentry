@@ -1,9 +1,10 @@
+// Shared engine file: identical in madame-haze (bot/lib) and SiteSentry (watcher/lib).
 // Shared fetch for the shop layer: plain fetch, with an optional DNS-over-HTTPS retry.
 // A VPN that filters DNS makes shop domains unresolvable, which looks exactly like a broken
 // scraper ("fetch failed"). SITE_DOH=1 resolves through 1.1.1.1 and keeps TLS SNI correct.
 import https from 'node:https';
 
-const TIMEOUT_MS = Number(process.env.SITE_TIMEOUT_MS || 20000);
+const TIMEOUT_MS = Number(process.env.SITE_TIMEOUT_MS || process.env.SITESENTRY_TIMEOUT_MS || 20000);
 
 // Some networks (a VPN with DNS filtering) make shop domains unresolvable, which shows up as
 // "fetch failed" and looks like a broken scraper. SITE_DOH=1 resolves through DNS-over-HTTPS and

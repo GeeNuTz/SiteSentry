@@ -1,20 +1,21 @@
 // Site logins (WooCommerce / WordPress).
 //
-// Credentials never live in the repo: they sit in bot/.auth.json (chmod 600, gitignored)
-// keyed by profile name, and a site points at a profile via `auth: "<name>"`.
+// Shared engine file: identical in madame-haze (bot/lib) and SiteSentry (watcher/lib).
+// Credentials never live in the repo: they sit in .auth.json next to lib/ (chmod 600, gitignored),
+// or at SITES_AUTH_FILE, keyed by profile name. A site points at a profile via `auth: "<name>"`.
 //
 //   { "ggas": { "username": "…", "password": "…", "loginUrl": "https://ggas.shop/mein-konto/" } }
 
 import fs from 'node:fs';
-import { netFetch } from './net.mjs';
 import path from 'node:path';
-
-// `import.meta.url` pathname is '/C:/Users/Gee%20N/…' on Windows: fileURLToPath decodes it properly.
 import { fileURLToPath } from 'node:url';
-const AUTH_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.auth.json');
+import { netFetch } from './net.mjs';
+
+// fileURLToPath: URL.pathname breaks on Windows ('/C:/…', '%20' for spaces)
+const AUTH_FILE = process.env.SITES_AUTH_FILE || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.auth.json');
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-const jars = new Map();   // host -> { cookie, at }
+const jars = new Map();   // `${profile}@${host}` -> { jar, at }  (two logins on one host no longer share cookies)
 
 function profiles() {
   try { return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch { return {}; }
@@ -62,7 +63,7 @@ async function wpLoginFallback(jar, loginUrl, p) {
     log: p.username,
     pwd: p.password,
     'wp-submit': 'Log In',
-    redirect_to: `${origin}/mein-konto/`,
+    redirect_to: loginUrl,
     testcookie: '1',
   });
   const res = await netFetch(url, {
@@ -84,9 +85,9 @@ async function wpLoginFallback(jar, loginUrl, p) {
 /** Log in once per host, keep the cookies, reuse them. */
 export async function login(name) {
   const p = authProfile(name);
-  if (!p) throw new Error(`no auth profile "${name}" — create bot/.auth.json`);
-
-  const loginUrl = p.loginUrl || (new URL(p.username && 'https://example.invalid').origin);
+  if (!p) throw new Error(`no auth profile "${name}" in ${AUTH_FILE}`);
+  if (!/^https?:\/\//i.test(p.loginUrl || '')) throw new Error(`auth profile "${name}" needs a loginUrl (the shop's account/login page)`);
+  const loginUrl = p.loginUrl;
   const jar = {};
   const page = await fetchWith(jar, loginUrl);
   const html = await page.text();
@@ -104,7 +105,7 @@ export async function login(name) {
     login: 'Login',
   });
 
-  const res = await fetchWith(jar, loginUrl); // refresh cookies before POST
+  await fetchWith(jar, loginUrl); // refresh cookies before POST
   const post = await netFetch(loginUrl, {
     method: 'POST',
     redirect: 'manual',
@@ -126,26 +127,38 @@ export async function login(name) {
     if (!ok) throw new Error('login rejected (both the shop form and wp-login.php)');
   }
 
-  const host = new URL(loginUrl).host;
-  jars.set(host, { jar, at: Date.now() });
-  return jars.get(host);
+  const entry = { jar, at: Date.now() };
+  jars.set(`${name}@${new URL(loginUrl).host}`, entry);
+  return entry;
 }
 
-/** Fetch a page as a logged-in user; re-login if the session expired. */
+/** Fetch a page as a logged-in user; log in again once if the session expired. */
 export async function fetchAuthed(url, name) {
-  const host = new URL(url).host;
-  let entry = jars.get(host);
+  const key = `${name}@${new URL(url).host}`;
+  let entry = jars.get(key);
   if (!entry || Date.now() - entry.at > 6 * 3600e3) entry = await login(name);
 
-  let res = await fetchWith(entry.jar, url);
-  if (res.status === 302) {
-    const loc = res.headers.get('location') || '';
-    if (/mein-konto|login/i.test(loc)) entry = await login(name);
-  } else if (res.status === 200) {
-    const html = await res.clone().text();
-    if (looksLoggedOut(html)) entry = await login(name);
-  }
+  // Follow redirects by hand (redirect: 'manual' keeps Set-Cookie): a trailing-slash 301 used to
+  // come back as an empty page. A redirect to the login page means the session is gone.
+  const get = async (jar) => {
+    let target = url;
+    for (let hop = 0; hop < 5; hop += 1) {
+      const res = await fetchWith(jar, target);
+      const loc = res.status >= 300 && res.status < 400 && (typeof res.headers.get === 'function' ? res.headers.get('location') : res.headers.location);
+      if (!loc) return { res, html: await res.text(), loggedOut: false };
+      if (/mein-konto|my-account|mon-compte|login|wp-login/i.test(loc)) return { res, html: '', loggedOut: true };
+      target = new URL(loc, target).href;
+    }
+    throw new Error('too many redirects');
+  };
 
-  const final = await fetchWith(entry.jar, url);
-  return { res: final, html: await final.text() };
+  // One request on the happy path. (Before: a clone().text() that the DNS-over-HTTPS response
+  // does not support, then always a second identical request.)
+  let out = await get(entry.jar);
+  if (out.loggedOut || looksLoggedOut(out.html)) {
+    entry = await login(name);
+    out = await get(entry.jar);
+    if (out.loggedOut || looksLoggedOut(out.html)) throw new Error('still logged out after a fresh login');
+  }
+  return { res: out.res, html: out.html };
 }

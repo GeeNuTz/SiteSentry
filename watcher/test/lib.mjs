@@ -10,8 +10,8 @@ test('a corrupt sites.json is backed up and throws instead of being wiped', () =
   const dir = mkdtempSync(join(tmpdir(), 'ss-'));
   const file = join(dir, 'sites.json');
   writeFileSync(file, '{ "sites": [ { "id": "a"');
-  assert.throws(() => loadSites(file), /not valid JSON/);
-  assert.ok(readdirSync(dir).some((f) => f.includes('.corrupt-')), 'a .bak copy must exist');
+  assert.throws(() => loadSites(file), /unreadable/);
+  assert.ok(readdirSync(dir).some((f) => f.includes('.corrupt-')), 'the damaged file must be kept');
   rmSync(dir, { recursive: true, force: true });
 });
 
