@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.5.0] - 2026-12-13
+
+### 🚀 It ships as a desktop app
+
+`desktop/` is an Electron shell around the **same** dashboard: it starts `watcher/serve.mjs` in-process and loads
+that page, so there is one UI and one engine — the app cannot drift from the browser view.
+
+- `desktop/main.mjs` — one window, external links go to the real browser, server killed on quit
+- `desktop/package.json` — `electron-builder` targets: **AppImage** (Linux), **NSIS + portable .exe** (Windows),
+  **dmg** (macOS)
+- `.github/workflows/desktop.yml` — builds each artefact on its own OS when a `v*` tag is pushed
+
+```sh
+cd desktop && npm install && npm run dist     # or: npm start, to run it without packaging
+```
+
+Honest state: the shell and the pipeline exist and are syntactically valid; **no artefact has been built yet** —
+that needs `npm install` + a per-OS runner, which is the first thing CI will do on the next tag.
+
 ## [1.4.2] - 2026-12-13
 
 ### 🐛 All six controls now explain themselves

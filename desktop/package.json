@@ -1,0 +1,26 @@
+{
+  "name": "sitesentry-desktop",
+  "version": "1.5.0",
+  "private": true,
+  "type": "module",
+  "description": "SiteSentry as a desktop app: the same dashboard in a window",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.geenutz.sitesentry",
+    "productName": "SiteSentry",
+    "files": ["main.mjs", "../watcher/**/*"],
+    "extraMetadata": { "main": "main.mjs" },
+    "linux": { "target": ["AppImage"], "category": "Utility" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }] },
+    "mac": { "target": ["dmg"], "category": "public.app-category.utilities" },
+    "directories": { "output": "dist" }
+  }
+}
