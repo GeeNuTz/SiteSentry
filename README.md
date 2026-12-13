@@ -1,3 +1,9 @@
+
+> **What this is.** SiteSentry began as the site-watching part of the **Madame Haze** Telegram bot
+> (`GeeNuTz/madame-haze`, `bot/lib/sites.mjs`). It was extracted so the engine can run without a bot, a
+> Telegram account or a dashboard server: same extraction, diff, stock and discovery code, no chat plumbing.
+> Credits for that engine belong to that project; this repo is the standalone shell around it.
+
 # 📦 SiteSentry
 
 > A headless watcher for shop pages: it reports new products, removed products and price changes to
