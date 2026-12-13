@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.7.1] - 2026-12-13
+
+### 🐛 The dashboard could not actually manage anything
+
+The review of the page found two real bugs and three gaps; all five are fixed.
+
+- **"Find categories" tracked the wrong URL**: `addOne` posted the URL from the input box, so adding "Flowers" tracked
+  the page you had pasted. It now uses the category's own URL (and no longer requires the checkbox that did nothing).
+- **The token link did not work**: the server only accepted `x-sitesentry-token`, so `/?token=…` returned 401. The token
+  is accepted from the query (and stored as a `SameSite=Strict` cookie) or the header; the page shell, manifest and
+  service worker always load.
+- **Auto-refresh**: the page reloads its data every 60 s instead of showing yesterday's state until you click.
+- **Changes are visible**: `lastDiff` was stored and never shown — each site now has a collapsible list of new, gone,
+  price and renamed items.
+- **Interval, pause and edit** per site (`PATCH /api/sites/:id`), and the add form takes an interval instead of
+  silently using 300 minutes.
+- Product display cap raised 40 → 200.
+
 ## [1.7.0] - 2026-12-13
 
 ### 🚀 It actually watches now, and the loader stops destroying data

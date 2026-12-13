@@ -76,7 +76,7 @@ function summarise(site) {
     id: site.id, name: site.name, url: site.url, enabled: site.enabled !== false,
     intervalMinutes: site.intervalMinutes, count: items.length, ladders, outOfStock: out,
     lastChecked: site.lastChecked || 0, error: site.error || null, facet: site.facet || null,
-    products: items.slice(0, 40).map((p) => ({
+    products: items.slice(0, 200).map((p) => ({
       name: p.name, price: p.price, priceMax: p.priceMax || null, url: p.url || null,
       stock: p.stock || null, facets: p.facets || [],
       variants: (p.variants || []).slice(0, 12).map((v) => ({ label: v.label, price: v.price, soldOut: !!v.soldOut })),
@@ -86,7 +86,14 @@ function summarise(site) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (TOKEN && req.headers['x-sitesentry-token'] !== TOKEN) return json(res, 401, { error: 'token required' });
+  if (TOKEN) {
+    const q = url.searchParams.get('token');
+    const cookie = (req.headers.cookie || '').match(/(?:^|; )sitesentry=([^;]+)/);
+    const given = req.headers['x-sitesentry-token'] || q || (cookie && decodeURIComponent(cookie[1]));
+    const isShell = url.pathname === '/' || url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest' || url.pathname === '/icon.svg';
+    if (q === TOKEN) res.setHeader('set-cookie', `sitesentry=${encodeURIComponent(TOKEN)}; Path=/; SameSite=Strict; HttpOnly`);
+    if (given !== TOKEN && !isShell) return json(res, 401, { error: 'token required' });
+  }
 
   if (url.pathname === '/manifest.webmanifest') {
     res.writeHead(200, { 'content-type': 'application/manifest+json', 'cache-control': 'no-store' });
@@ -139,6 +146,16 @@ const server = http.createServer(async (req, res) => {
     const site = data.sites.find((s) => s.id === id);
     if (!site) return json(res, 404, { error: 'no such site' });
     if (req.method === 'DELETE') { Sites.removeSite(data, id); save(data); return json(res, 200, { ok: true }); }
+    if (req.method === 'PATCH') {
+      const b = await body(req);
+      if (typeof b.name === 'string' && b.name.trim()) site.name = b.name.trim().slice(0, 60);
+      if (b.intervalMinutes !== undefined) site.intervalMinutes = Math.min(10080, Math.max(300, Number(b.intervalMinutes) || 300));
+      if (typeof b.enabled === 'boolean') site.enabled = b.enabled;
+      if (typeof b.deep === 'boolean') site.deep = b.deep;
+      if (typeof b.url === 'string' && /^https?:\/\//i.test(b.url)) site.url = b.url.trim();
+      save(data);
+      return json(res, 200, { ok: true, site });
+    }
     if (req.method === 'POST' && m[2] === 'check') {
       const b = await body(req);
       try {
@@ -237,9 +254,13 @@ async function load() {
         \${p.stock === 'out' ? '<span class="v soldout">out of stock</span>' : ''}
         \${(p.variants || []).map((v) => '<span class="v' + (v.soldOut ? ' soldout' : '') + '"><b>' + esc(v.label) + '</b>' + esc(v.price) + '</span>').join('') || '<span class="v"><b>price</b>' + esc(p.price || '—') + '</span>'}
       </div>\`).join('')}
-      <div style="margin-top:8px;display:flex;gap:6px">
+      \${diffBlock(s)}
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <button class="ghost" onclick="check('\${esc(s.id)}', false)" title="read the page now, using the cached size ladders">check</button>
         <button class="ghost" onclick="check('\${esc(s.id)}', true)" title="re-read every product page for sizes and stock, ignoring the 6 h cache">sizes</button>
+        <input type="number" value="\${s.intervalMinutes || 300}" min="300" style="max-width:100px" title="minutes between checks"
+               onchange="patch('\${esc(s.id)}', { intervalMinutes: Number(this.value) })">
+        <button class="ghost" title="pause or resume this site" onclick="patch('\${esc(s.id)}', { enabled: !\${s.enabled !== false} })">\${s.enabled === false ? 'resume' : 'pause'}</button>
         <button class="ghost" title="stop watching this site and delete its history" onclick="del('\${esc(s.id)}')">remove</button>
       </div>
     </div>\`).join('') : '<span class="muted">nothing tracked yet</span>';
@@ -249,7 +270,7 @@ async function add() {
   const url = document.getElementById('url').value.trim();
   const name = document.getElementById('name').value.trim();
   if (!url) return setMsg('URL required', true);
-  try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url, name }) }); document.getElementById('url').value = ''; document.getElementById('name').value = ''; setMsg('tracked'); await load(); }
+  try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url, name, intervalMinutes: Number(document.getElementById('every').value) || 300 }) }); document.getElementById('url').value = ''; document.getElementById('name').value = ''; setMsg('tracked'); await load(); }
   catch (e) { setMsg(e.message, true); }
 }
 async function discover() {
@@ -259,19 +280,43 @@ async function discover() {
   try {
     const r = await api('/api/discover', { method: 'POST', body: JSON.stringify({ url }) });
     setMsg(r.categories.length + ' found (' + r.via + ')');
-    document.getElementById('disc').innerHTML = r.categories.length ? '<div style="margin-top:8px">' + r.categories.slice(0, 40).map((c, i) => \`<label style="display:flex;gap:8px;align-items:center;margin:4px 0">
-      <input type="checkbox" id="dc\${i}" style="width:auto">
+    DISC = r.categories || [];
+    document.getElementById('disc').innerHTML = DISC.length ? '<div style="margin-top:8px">' + DISC.slice(0, 40).map((c, i) => \`<label style="display:flex;gap:8px;align-items:center;margin:4px 0">
       <input id="dn\${i}" value="\${esc(c.name)}" style="max-width:260px">
       <span class="muted">\${c.count ?? ''} \${esc(c.url.replace(/^https?:\\/\\/[^/]+/, ''))}</span>
-      <button class="ghost" title="track this category as its own site" onclick="addOne('\${i}','\${esc(c.facet || '')}')">add</button></label>\`).join('') + '</div>' : '';
+      <button class="ghost" title="track this category as its own site" onclick="addOne(\${i})">add</button></label>\`).join('') + '</div>' : '';
   } catch (e) { setMsg(e.message, true); }
 }
-async function addOne(i, facet) {
-  const name = document.getElementById('dn' + i).value;
-  const url = document.getElementById('url').value.trim();
-  try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url, name, facet: facet || null }) }); setMsg('added ' + name); await load(); }
+// Each category has its own URL; using the input box tracked the pasted page under a category name.
+let DISC = [];
+async function addOne(i) {
+  const c = DISC[i];
+  if (!c) return setMsg('category not loaded', true);
+  const name = (document.getElementById('dn' + i) || {}).value || c.name;
+  try {
+    await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: c.url, name, facet: c.facet || null, intervalMinutes: Number(document.getElementById('every').value) || 300 }) });
+    setMsg('added ' + name);
+    await load();
+  } catch (e) { setMsg(e.message, true); }
+}
+function diffBlock(s) {
+  const d = s.lastDiff;
+  if (!d) return '';
+  const rows = [];
+  for (const p of (d.added || []).slice(0, 6)) rows.push(\`<div class="ok">+ \${esc(p.name)}\${p.price ? ' — ' + esc(p.price) : ''}</div>\`);
+  for (const p of (d.removed || []).slice(0, 6)) rows.push(\`<div class="err">− \${esc(p.name)}</div>\`);
+  for (const p of (d.updated || []).slice(0, 6)) rows.push(\`<div class="muted">\${esc(p.name)}: \${esc(p.oldPrice || '')} → \${esc(p.newPrice || '')}</div>\`);
+  for (const p of (d.renamed || []).slice(0, 6)) rows.push(\`<div class="muted">✏ \${esc(p.was || '')} → \${esc(p.name)}</div>\`);
+  if (!rows.length) return '';
+  return \`<details style="margin-top:6px"><summary class="muted">changes · \${(d.added||[]).length} new · \${(d.removed||[]).length} gone · \${(d.updated||[]).length} price</summary>
+    <div style="margin-top:4px;font-size:12px">\${rows.join('')}</div></details>\`;
+}
+
+async function patch(id, body) {
+  try { await api('/api/sites/' + id, { method: 'PATCH', body: JSON.stringify(body) }); setMsg('saved'); await load(); }
   catch (e) { setMsg(e.message, true); }
 }
+
 async function check(id, refresh) {
   setMsg(refresh ? 're-reading sizes…' : 'checking…');
   try { const r = await api('/api/sites/' + id + '/check', { method: 'POST', body: JSON.stringify({ refresh: !!refresh }) }); setMsg(r.ok ? r.count + ' items' : r.error, !r.ok); await load(); }
@@ -280,6 +325,8 @@ async function check(id, refresh) {
 async function del(id) { if (!confirm('remove ' + id + '?')) return; await api('/api/sites/' + id, { method: 'DELETE' }); await load(); }
 function setMsg(t, bad) { const el = document.getElementById('msg'); el.textContent = t; el.className = bad ? 'err' : 'muted'; }
 load();
+// the page loads once and never changed before: a watcher dashboard that shows yesterday's state is useless
+setInterval(() => { load().catch(() => {}); }, 60000);
 </script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});</script>
 </body></html>`;
