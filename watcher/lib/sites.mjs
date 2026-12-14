@@ -87,8 +87,57 @@ export function makeShortcut(name, url, taken = []) {
   return sc;
 }
 
-export function addSite(data, { url, name, intervalMinutes = 60, chatId, deep = true, auth = null, facet = null, shortcut = null, category = null, qualifier = null }) {
+// ---------------------------------------------------------------- removed sites are remembered
+// A removed site is kept in data.removed for 30 days (at most 60), with its products, sizes, stock
+// and sold-out memory. Adding the same page again brings it back as if it had never left: same id
+// (so /newitems history lines up), same baseline, so the first check reports what changed while
+// it was gone instead of starting a quiet new baseline. { fresh: true } starts over instead.
+const REMOVED_DAYS = 30;
+const REMOVED_MAX = 60;
+/** One page, however it was written: leafgold.fr/x = www.leafgold.fr/x/ */
+export function pageKey(url) {
+  try { const u = new URL(String(url || '').trim()); return `${u.host.replace(/^www\./, '')}${u.pathname.replace(/\/+$/, '')}${u.search}`; }
+  catch { return String(url || ''); }
+}
+export function removedSites(data, now = Date.now()) {
+  const keep = (data.removed || []).filter((r) => r && now - (r.removedAt || 0) < REMOVED_DAYS * 86400e3);
+  if (keep.length !== (data.removed || []).length) data.removed = keep;
+  return keep;
+}
+function takeRemoved(data, url, facet) {
+  const list = removedSites(data);
+  const i = list.findIndex((r) => pageKey(r.url) === pageKey(url) && (r.facet || null) === (facet || null));
+  if (i === -1) return null;
+  const [r] = list.splice(i, 1);
+  data.removed = list;
+  return r;
+}
+
+export function addSite(data, { url, name, intervalMinutes = 60, chatId, deep = true, auth = null, facet = null, shortcut = null, category = null, qualifier = null, fresh = false }) {
   if (!/^https?:\/\//i.test(url || '')) throw new Error('url must start with http(s)://');
+  const old = fresh ? null : takeRemoved(data, url, facet);
+  if (old) {
+    const taken = data.sites.map((x) => x.shortcut).filter(Boolean);
+    const { removedAt, ...back } = old;
+    const restored = {
+      ...back,
+      id: data.sites.some((x) => x.id === old.id) ? `${old.id}-${data.sites.length + 1}` : old.id,
+      url,
+      // as if it was never removed: its own name and command win over what the scan suggests
+      name: old.name || name,
+      shortcut: pickShortcut(old.shortcut || shortcut, old.name || name, url, taken),
+      auth: auth || old.auth || null,
+      intervalMinutes: Math.max(MIN_INTERVAL_MINUTES, Number(intervalMinutes) || old.intervalMinutes || MIN_INTERVAL_MINUTES),
+      chatId: chatId || old.chatId || null,
+      enabled: true,
+      restoredAt: Date.now(),
+      removedFor: Date.now() - removedAt,
+      ...(category ? { category: String(category) } : {}),
+      ...(qualifier ? { qualifier: String(qualifier) } : {}),
+    };
+    data.sites.push(restored);
+    return data;
+  }
   // A facet-pinned site shares the page with its parent, so the id must include the facet.
   const id = slug(url, facet ? `${name || ''}-${facet}` : name) || `site-${data.sites.length + 1}`;
   if (data.sites.some((s) => s.id === id)) throw new Error(`already tracked: ${id}`);
@@ -135,9 +184,12 @@ export function storeCheckedSite(file, checked) {
 }
 
 export function removeSite(data, id) {
-  const before = data.sites.length;
+  const site = data.sites.find((s) => s.id === id);
+  if (!site) return false;
   data.sites = data.sites.filter((s) => s.id !== id);
-  return before !== data.sites.length;
+  const rest = removedSites(data).filter((r) => !(pageKey(r.url) === pageKey(site.url) && (r.facet || null) === (site.facet || null)));
+  data.removed = [{ ...site, removedAt: Date.now() }, ...rest].slice(0, REMOVED_MAX);
+  return true;
 }
 
 // Five hours between checks: anything faster is noise (and gets shops to throttle us).

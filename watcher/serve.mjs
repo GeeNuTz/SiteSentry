@@ -72,6 +72,13 @@ async function checkUpdates(force = false) {
   return value;
 }
 
+// Every change to the site list is logged with a timestamp (1.9.8): a cleanup and a data loss must
+// not look the same in the log.
+function siteLog(action, site, detail = '') {
+  if (!site) return;
+  console.log(`${new Date().toISOString()} site ${action} (dashboard): ${site.name} [${site.id}]${site.shortcut ? ` /${site.shortcut}` : ''}${detail ? ` — ${detail}` : ''}`);
+}
+
 // What the dashboard needs to render one site.
 function summarise(site) {
   const items = site.products || [];
@@ -212,7 +219,38 @@ const server = http.createServer(async (req, res) => {
         auth: b.auth ? String(b.auth) : null,
       });
       Sites.saveSites(FILE, data);
-      return json(res, 200, { ok: true, site: summarise(data.sites[data.sites.length - 1]) });
+      const added = data.sites[data.sites.length - 1];
+      // a page removed in the last 30 days comes back with its items, stock memory and history
+      const restored = !!(added && added.restoredAt && Date.now() - added.restoredAt < 5000);
+      siteLog(restored ? 'restored' : 'added', added, restored ? `with ${(added.products || []).length} remembered item(s), removed ${Math.round((added.removedFor || 0) / 3600e3)} h ago` : '');
+      return json(res, 200, { ok: true, restored, site: summarise(added) });
+    }
+
+    // recently removed sites: kept 30 days with their products and history (1.9.8)
+    if (url.pathname === '/api/sites/removed') {
+      const data = Sites.loadSites(FILE);
+      const view = () => Sites.removedSites(data).map((r) => ({
+        id: r.id, name: r.name, url: r.url, shortcut: r.shortcut || null, facet: r.facet || null, auth: r.auth || null,
+        items: (r.products || []).length, removedAt: r.removedAt, lastChecked: r.lastChecked || 0,
+      }));
+      if (req.method === 'GET') return json(res, 200, { removed: view() });
+      const b = await body(req);
+      const match = (r) => Sites.pageKey(r.url) === Sites.pageKey(b.url) && (r.facet || null) === (b.facet || null);
+      const hit = (data.removed || []).find(match);
+      if (!hit) return json(res, 404, { error: 'not in the recently removed list' });
+      if (req.method === 'POST') {
+        Sites.addSite(data, { url: hit.url, name: hit.name, shortcut: hit.shortcut, facet: hit.facet, auth: hit.auth, intervalMinutes: hit.intervalMinutes, chatId: hit.chatId });
+        Sites.saveSites(FILE, data);
+        const back = data.sites[data.sites.length - 1];
+        siteLog('restored', back, `with ${(back.products || []).length} remembered item(s)`);
+        return json(res, 200, { ok: true, site: summarise(back) });
+      }
+      if (req.method === 'DELETE') {
+        data.removed = (data.removed || []).filter((r) => !match(r));
+        Sites.saveSites(FILE, data);
+        siteLog('forgotten', hit, 'its remembered items are deleted');
+        return json(res, 200, { ok: true, removed: view() });
+      }
     }
 
     const m = url.pathname.match(/^\/api\/sites\/([^/]+)(?:\/(check))?$/);
@@ -228,14 +266,17 @@ const server = http.createServer(async (req, res) => {
       const data = Sites.loadSites(FILE);
       const site = data.sites.find((s) => s.id === id);
       if (!site) return json(res, 404, { error: 'no such site' });
-      if (req.method === 'DELETE') { Sites.removeSite(data, id); Sites.saveSites(FILE, data); return json(res, 200, { ok: true }); }
+      if (req.method === 'DELETE') { Sites.removeSite(data, id); Sites.saveSites(FILE, data); siteLog('removed', site); return json(res, 200, { ok: true }); }
       if (req.method === 'PATCH') {
         const b = await body(req);
+        const before = { name: site.name, intervalMinutes: site.intervalMinutes, enabled: site.enabled, deep: site.deep };
         if (typeof b.enabled === 'boolean') site.enabled = b.enabled;
         if (b.intervalMinutes !== undefined) site.intervalMinutes = Math.min(10080, Math.max(Sites.MIN_INTERVAL_MINUTES, Number(b.intervalMinutes) || Sites.MIN_INTERVAL_MINUTES));
         if (typeof b.name === 'string' && b.name.trim()) site.name = b.name.trim().slice(0, 80);
         if (typeof b.deep === 'boolean') site.deep = b.deep;
         Sites.saveSites(FILE, data);
+        const changed = Object.keys(before).filter((k) => before[k] !== site[k]).map((k) => `${k} ${JSON.stringify(before[k])} → ${JSON.stringify(site[k])}`);
+        if (changed.length) siteLog(b.enabled === false && before.enabled !== false ? 'paused' : b.enabled === true && before.enabled === false ? 'resumed' : 'edited', site, changed.join(', '));
         return json(res, 200, { ok: true, site: summarise(site) });
       }
     }
@@ -321,6 +362,11 @@ a{color:inherit}
     <div id="tree" class="tree"></div>
   </div>
   <div class="card" id="sites"></div>
+  <details class="card" id="removed-card" style="display:none">
+    <summary style="cursor:pointer"><b>🕘 Recently removed</b> <span class="muted" id="removed-count"></span> <span class="muted">— kept 30 days with their items, stock and history</span></summary>
+    <div class="muted" style="margin:8px 0">Scan the shop and tick the same page again, and it comes back as if it was never removed: same name and command, its items, sold-out memory and login. Restore does the same in one click. Forget deletes the memory.</div>
+    <div id="removed-list"></div>
+  </details>
   <details class="card" id="settings-card" ontoggle="if(this.open){loadSettings();loadUpdates(false)}">
     <summary style="cursor:pointer"><b>Settings</b> <span class="muted">— optional Telegram alerts, updates, data folder</span></summary>
     <div style="margin-top:12px">
@@ -391,6 +437,7 @@ async function load() {
     var sites = await api('/api/sites');
     SITES = sites;
     $('sites').innerHTML = sites.length ? sites.map(siteHtml).join('') : '<span class="muted">nothing tracked yet: scan a shop above</span>';
+    loadRemoved();
   } catch (e) { $('sites').innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
 }
 
@@ -448,6 +495,7 @@ function pageKey(u) {
   catch (e) { return String(u || ''); }
 }
 var TRACKED = {};
+function wasRemoved(u) { var k = pageKey(u); for (var i = 0; i < REMOVED.length; i++) if (!REMOVED[i].facet && pageKey(REMOVED[i].url) === k) return REMOVED[i]; return null; }
 async function scan(prefix) {
   var u = $('url').value.trim();
   if (!u) return toast('paste a shop URL first', 'bad');
@@ -481,6 +529,7 @@ function menuNode(n) {
     + '<span><b>' + esc(n.name) + '</b> <code>/' + esc(n.shortcut) + '</code>' + (n.count != null ? ' <span class="muted">· ' + n.count + ' items</span>' : '')
     + (multi ? ' <span class="ltag">' + esc(String(n.lang || SHOP.lang || '').toUpperCase()) + '</span>' : '')
     + (tr ? ' <span class="ttag">tracked as ' + esc(tr.name) + (tr.shortcut ? ' /' + esc(tr.shortcut) : '') + '</span>' : '')
+    + (!tr && wasRemoved(n.url) ? ' <span class="ttag" title="ticking it brings back its items, stock and history">🕘 removed ' + esc(agoShort(wasRemoved(n.url).removedAt)) + ' — comes back with ' + wasRemoved(n.url).items + ' items</span>' : '')
     + '<span class="covered muted" style="display:none"> · covered by the category above</span><br><span class="muted">shop: “' + esc(n.label) + '” · <a href="' + esc(n.url) + '" target="_blank" rel="noopener">open</a></span></span></label>' + kids + '</div>';
 }
 function renderMenu(r) {
@@ -546,19 +595,48 @@ async function track() {
   var sep = $('separate') && $('separate').checked;
   var picked = Array.prototype.slice.call(document.querySelectorAll('#tree input.pick:checked')).filter(function (b) { return sep || !coveredBy(b); });
   if (!picked.length) return toast('nothing ticked', 'bad');
-  var ok = 0, skipped = 0;
+  var ok = 0, skipped = 0, back = 0;
   for (var i = 0; i < picked.length; i++) {
     var b = picked[i];
     // each ticked category is added with ITS OWN url (1.5 posted the pasted URL for every one)
-    try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: b.dataset.url, name: b.dataset.name, shortcut: b.dataset.shortcut || null, category: b.dataset.category || null, qualifier: b.dataset.qualifier || null, auth: (SHOP && SHOP.auth) || null }) }); ok++; }
+    try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: b.dataset.url, name: b.dataset.name, shortcut: b.dataset.shortcut || null, category: b.dataset.category || null, qualifier: b.dataset.qualifier || null, auth: (SHOP && SHOP.auth) || null }) }).then(function (r) { if (r && r.restored) back++; }); ok++; }
     catch (e) { if (e.message.indexOf('already tracked') >= 0) skipped++; else toast(b.dataset.name + ': ' + e.message, 'bad'); }
   }
-  toast(ok + ' tracked' + (skipped ? ' · ' + skipped + ' already tracked' : '')); $('tree').innerHTML = ''; $('msg').textContent = ''; load();
+  toast(ok + ' tracked' + (back ? ' (' + back + ' came back with their history)' : '') + (skipped ? ' · ' + skipped + ' already tracked' : '')); $('tree').innerHTML = ''; $('msg').textContent = ''; load();
+}
+var REMOVED = [];
+function agoShort(ms) { var m = Math.round((Date.now() - (ms || 0)) / 60000); return m < 90 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; }
+async function loadRemoved() {
+  try {
+    var r = await api('/api/sites/removed');
+    REMOVED = r.removed || [];
+    $('removed-card').style.display = REMOVED.length ? '' : 'none';
+    $('removed-count').textContent = REMOVED.length ? '(' + REMOVED.length + ')' : '';
+    $('removed-list').innerHTML = REMOVED.map(function (x, i) {
+      return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid #8883">'
+        + '<span style="flex:1 1 240px"><b>' + esc(x.name) + '</b>' + (x.shortcut ? ' <code>/' + esc(x.shortcut) + '</code>' : '') + (x.auth ? ' 🔑 ' + esc(x.auth) : '')
+        + '<span class="muted"> · ' + x.items + ' items · removed ' + esc(agoShort(x.removedAt)) + '</span><br>'
+        + '<a class="muted" style="font-size:12px" href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.url) + '</a></span>'
+        + '<button class="ghost" onclick="restoreRemoved(' + i + ')">restore</button>'
+        + '<button class="ghost" onclick="forgetRemoved(' + i + ')" title="delete its remembered items for good">forget</button></div>';
+    }).join('');
+  } catch (e) { /* nothing remembered */ }
+}
+async function restoreRemoved(i) {
+  var x = REMOVED[i]; if (!x) return;
+  try { var r = await api('/api/sites/removed', { method: 'POST', body: JSON.stringify({ url: x.url, facet: x.facet || null }) }); toast(r.site.name + ' is back with ' + r.site.count + ' items'); load(); }
+  catch (e) { toast(e.message, 'bad'); }
+}
+async function forgetRemoved(i) {
+  var x = REMOVED[i]; if (!x) return;
+  if (!confirm('Forget ' + x.name + ' for good? Its remembered items and stock are deleted.')) return;
+  try { await api('/api/sites/removed', { method: 'DELETE', body: JSON.stringify({ url: x.url, facet: x.facet || null }) }); loadRemoved(); }
+  catch (e) { toast(e.message, 'bad'); }
 }
 async function addPlain() {
   var u = $('url').value.trim();
   if (!u) return toast('URL required', 'bad');
-  try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: u, name: u.replace(/^https?:\\/\\//, '') }) }); toast('tracked'); load(); }
+  try { var r = await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: u, name: u.replace(/^https?:\\/\\//, '') }) }); toast(r.restored ? 'back with ' + r.site.count + ' remembered items' : 'tracked'); load(); }
   catch (e) { toast(e.message, 'bad'); }
 }
 async function check(id, refresh) {
@@ -570,7 +648,7 @@ async function check(id, refresh) {
   load();
 }
 async function patch(id, change) { try { await api('/api/sites/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(change) }); load(); } catch (e) { toast(e.message, 'bad'); } }
-async function del(id) { if (!confirm('stop watching ' + id + ' and delete its history?')) return; try { await api('/api/sites/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' }); load(); } catch (e) { toast(e.message, 'bad'); } }
+async function del(id) { if (!confirm('stop watching ' + id + '? It is kept 30 days under Recently removed: add the page again and it comes back with its items.')) return; try { await api('/api/sites/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' }); load(); } catch (e) { toast(e.message, 'bad'); } }
 load();
 setInterval(function () { if (!document.hidden) load(); }, 30000);   // the watcher keeps working; keep the page current
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});

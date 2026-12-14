@@ -258,3 +258,28 @@ test('a login wall is reported as such, and query-string categories survive the 
   assert.ok(urls.includes('https://gate.test/?gg_category=flowers'), 'a category on "/" is not the home page');
   assert.ok(!urls.some((u) => /mein-konto/.test(u)), 'the account page is never a category');
 });
+
+// ---------------------------------------------------------------- 1.38.8: removed sites are remembered
+test('a removed site comes back with its products, id and sold-out memory when its page is added again', () => {
+  const data = { sites: [] };
+  Sites.addSite(data, { url: 'https://ggas.test/?gg_category=flowers', name: 'GerGas Flower', shortcut: 'gergf', auth: 'ggas', intervalMinutes: 300 });
+  const site = data.sites[0];
+  site.products = [{ name: 'Lemon Haze', price: '10,00 €', variants: [{ label: '1g', price: '10,00 €' }], variantsAt: 1 }];
+  site.lastChecked = 12345; site.retired = { x: { at: Date.now() } };
+  assert.equal(Sites.removeSite(data, site.id), true);
+  assert.equal(data.sites.length, 0);
+  assert.equal(Sites.removedSites(data).length, 1);
+  Sites.addSite(data, { url: 'https://www.ggas.test/?gg_category=flowers', name: 'Flowers', shortcut: 'flow' });
+  const back = data.sites[0];
+  assert.equal(back.name, 'GerGas Flower', 'its own name wins over the scan label');
+  assert.equal(back.shortcut, 'gergf', 'its own command wins over the scan suggestion');
+  assert.equal(back.id, site.id, 'same id: /newitems history lines up');
+  assert.equal(back.products.length, 1, 'products kept: the first check reports what changed while it was gone');
+  assert.equal(back.lastChecked, 12345);
+  assert.equal(back.auth, 'ggas', 'its login comes back too');
+  assert.ok(back.restoredAt);
+  assert.equal(Sites.removedSites(data).length, 0);
+  Sites.removeSite(data, back.id);
+  Sites.addSite(data, { url: 'https://ggas.test/?gg_category=flowers', name: 'GerGas Flower', fresh: true });
+  assert.equal(data.sites[0].products.length, 0, 'fresh: starts over with a quiet baseline');
+});

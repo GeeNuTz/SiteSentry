@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.9.8] - 2026-12-14
+
+### 📝 Every change to the site list is logged
+
+Adding, removing, renaming, pausing or resuming a site from the dashboard now writes a timestamped line to the
+console. For example: `site removed (dashboard): J'en profite → [jenprofite] — …`, and edits list each change
+as old → new. Before, deleting sites left no trace at all, so a cleanup and a data loss looked the same.
+Restores and "forget" are logged too.
+
+### 🕘 A removed site comes back with its memory
+
+Removing a site no longer deletes what SiteSentry knew about it. It is kept for 30 days (the last 60 removals),
+with its items, sizes, sold-out marks, login and settings.
+
+- **Re-add it the normal way.** Scan the shop, tick the page again, and it comes back as if it was never removed:
+  same id, name and command, the same items and the same in-stock / sold-out state. The next check only reports
+  what really changed while it was gone. The scan tree marks such pages "🕘 removed 3 d ago — comes back with N
+  items".
+- **Recently removed** below the site list shows what is kept, with **restore** (one click) and **forget**
+  (delete for good).
+
+### Engine
+
+`lib/sites.mjs` and `test/engine.mjs` are synced byte for byte with Madame Haze 1.38.8: `removeSite` archives,
+`addSite` restores (`{ fresh: true }` starts over), and `removedSites` lists what is kept.
+
 ## [1.9.7] - 2026-12-14
 
 ### 🔑 Shops behind a login (ggas.shop): scan, track and check them logged in
