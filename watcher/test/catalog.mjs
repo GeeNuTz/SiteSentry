@@ -195,3 +195,50 @@ test('Leaf Gold: spaced thousands', () => {
   assert.equal(parsePrice('1 000,00 €').amount, 1000);
   assert.equal(parsePrice('1 000,00 €').amount, 1000);
 });
+
+// ---- 1.38.2: banner buttons, slogans as names, two-language shops, crawled trees
+import * as C2 from '../lib/catalog/index.mjs';
+import * as Sites2 from '../lib/sites.mjs';
+
+test('a banner button never names a category; the menu word wins for the same page', () => {
+  assert.equal(C2.isCallToAction("J'en profite →"), true);
+  assert.equal(C2.isCallToAction('Voir les Small Bud →'), true);
+  assert.equal(C2.isCallToAction('FLEURS RESINE THCA'), false);
+  assert.equal(C2.betterLabel("J'en profite →", 'FLEURS RESINE THCA'), 'FLEURS RESINE THCA');
+  const html = `<ul><li><a href="/achat-thca-fleurs-thca.html">J'en profite →</a></li><li><a href="/hash.html">Hash</a></li><li><a href="/achat-thca-fleurs-thca.html">Fleurs THCA</a></li></ul>`;
+  const shop = C2.discoverShop(html, 'https://leafgold.fr/');
+  const fl = shop.nodes.find((n) => /fleurs/.test(n.url));
+  assert.equal(fl.label, 'Fleurs THCA');
+  assert.match(fl.name, /^LE?G? ?Flower|^L\w* Flower/);
+});
+
+test('a slogan in og:site_name loses to the domain', () => {
+  assert.equal(C2.siteNameOf('<meta property="og:site_name" content="Legal THC">', 'https://delta-lab.eu/'), 'Delta Lab');
+  assert.equal(C2.shopPrefix(C2.siteNameOf('<meta property="og:site_name" content="Legal THC">', 'https://delta-lab.eu/')), 'DL');
+  assert.equal(C2.siteNameOf('<meta property="og:site_name" content="Leaf-gold">', 'https://www.leafgold.fr/'), 'Leaf-gold');
+});
+
+test('French and /en/ categories are tagged, named in their own language, and get distinct shortcuts', () => {
+  const cats = [
+    { id: 1, name: 'Fleurs', parent: 0, permalink: 'https://delta-lab.eu/categorie-produit/fleurs/', count: 18 },
+    { id: 2, name: 'Flowers', parent: 0, permalink: 'https://delta-lab.eu/en/product-category/flowers/', count: 18 },
+  ];
+  const shop = C2.discoverShop('<html lang="fr">', 'https://delta-lab.eu/', { wooCategories: cats });
+  assert.deepEqual(shop.langs.sort(), ['en', 'fr']);
+  const fr = shop.nodes.find((n) => n.lang === 'fr'); const en = shop.nodes.find((n) => n.lang === 'en');
+  assert.equal(fr.name, 'DL Flower (fleurs)');
+  assert.equal(en.name, 'DL Flower');
+  assert.equal(fr.shortcut, 'dlfl');
+  assert.equal(en.shortcut, 'dlflen');
+});
+
+test('a crawled tree gets bot names and drops button labels', async () => {
+  const crawl = { pages: 3, tree: { children: [
+    { name: "J'en profite →", url: 'https://leafgold.fr/achat-thca-fleurs-thca.html', items: 14, children: [] },
+    { name: 'Hash', url: 'https://leafgold.fr/hash-thca-france.html', items: 6, children: [] },
+  ] } };
+  const shop = await Sites2.shopFromCrawl(crawl, 'https://leafgold.fr/');
+  assert.equal(shop.siteName, 'Leafgold');
+  assert.ok(shop.nodes.every((n) => /^LE /.test(n.name) || /^L/.test(n.name)));
+  assert.ok(!shop.nodes.some((n) => /profite/i.test(n.name)));
+});

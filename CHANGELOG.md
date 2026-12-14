@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.9.3] - 2026-12-14
+
+### 🚀 Crawled shops get the menu scan's names, and duplicates are refused
+
+- when the menu scan finds nothing, the crawl result is passed through `shopFromCrawl()` so names, shortcuts and
+  language groups still come out right (no more "J'en profite →" sites)
+- `POST /api/sites` refuses a page that is already tracked (`www.`, trailing slash and query ignored) with **409**
+  instead of silently creating a duplicate that doubles every alert
+- desktop packaging metadata aligned with the watcher
+
 ## [1.9.2] - 2026-12-14
 
 ### 🔄 Engine sync with Madame Haze 1.38.2

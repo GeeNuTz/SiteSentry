@@ -95,12 +95,22 @@ const server = http.createServer(async (req, res) => {
         const count = (list) => list.reduce((n, x) => n + (x.url ? 1 : 0) + count(x.children || []), 0);
         if (count(shop.nodes) >= 2) return json(res, 200, { kind: 'menu', ...shop });
       } catch (e) { console.error(`menu scan failed: ${e.message}`); }
-      return json(res, 200, { kind: 'crawl', ...(await Sites.discoverTree(target, { maxDepth: b.maxDepth })) });
+      const crawl = await Sites.discoverTree(target, { maxDepth: b.maxDepth });
+      // 1.9.2: crawled pages get the menu scan's names, shortcuts and languages (no "J'en profite →" sites)
+      const shop = await Sites.shopFromCrawl(crawl, target, { prefix: b.prefix || undefined });
+      if (shop.nodes.length) return json(res, 200, { kind: 'menu', ...shop });
+      return json(res, 200, { kind: 'crawl', ...crawl });
     }
 
     if (url.pathname === '/api/sites' && req.method === 'POST') {
       const b = await body(req);
       const data = Sites.loadSites(FILE);
+      // leafgold.fr/x and www.leafgold.fr/x/ are one page: tracking it twice sends every alert twice
+      const key = (u) => { try { const x = new URL(String(u || '').trim()); return x.host.replace(/^www\./, '') + x.pathname.replace(/\/+$/, '') + x.search; } catch { return String(u || ''); } };
+      if (!b.facet && !b.allowDuplicate) {
+        const dup = data.sites.find((x) => !x.facet && key(x.url) === key(b.url));
+        if (dup) return json(res, 409, { error: 'already tracked as “' + dup.name + '”' + (dup.shortcut ? ' (/' + dup.shortcut + ')' : '') });
+      }
       Sites.addSite(data, {
         url: String(b.url || ''), name: String(b.name || b.url || ''), intervalMinutes: Number(b.intervalMinutes) || 300,
         facet: b.facet ? String(b.facet) : null, shortcut: b.shortcut ? String(b.shortcut) : null,
@@ -184,6 +194,15 @@ button.ghost{background:transparent;color:var(--text);border:1px solid var(--lin
 code{background:#0d1421;border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:12px}
 details summary{cursor:pointer;color:var(--muted);margin-top:6px}.prod{margin-top:6px}
 .tree .kids{margin-left:16px;border-left:1px solid var(--line);padding-left:10px}
+.tree.folded .kids{display:none}
+.tree .tnode.off{display:none}
+.tree .ttools{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px}
+.tree .ttools input#tq{flex:1 1 220px}
+.tree .ttools button{width:auto}
+.tree .tlangs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.tree .lchip{display:inline-flex;gap:5px;align-items:center;border:1px solid var(--line);border-radius:99px;padding:3px 10px;cursor:pointer}
+.tree .ltag{font:600 10px ui-monospace,monospace;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--muted)}
+.tree .ttag{font-size:11px;color:var(--green, #3fb950)}
 .tree label{display:flex;gap:8px;align-items:flex-start;padding:4px 0}.tree input{width:auto;margin-top:3px}
 .change{background:#0d1421;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:6px;font-size:13px}
 #toast{position:fixed;bottom:16px;left:16px;right:16px;max-width:520px;margin:auto;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:8px;padding:10px 12px;display:none;z-index:5}
@@ -238,6 +257,7 @@ async function load() {
     var st = await api('/api/status');
     $('status').textContent = st.sites + ' tracked · ' + (st.watching ? 'watching' : 'not watching') + ' · Telegram ' + (st.telegram ? 'on' : 'off') + ' · v' + st.version;
     var sites = await api('/api/sites');
+    SITES = sites;
     $('sites').innerHTML = sites.length ? sites.map(siteHtml).join('') : '<span class="muted">nothing tracked yet: scan a shop above</span>';
   } catch (e) { $('sites').innerHTML = '<span class="bad">' + esc(e.message) + '</span>'; }
 }
@@ -286,6 +306,13 @@ function siteHtml(s) {
 
 // ---------------- scan: the shop's own menu, named for tracking
 var SHOP = null;
+var SITES = [];
+var LANG_NAME = { fr: 'Français', en: 'English', de: 'Deutsch', es: 'Español', it: 'Italiano', nl: 'Nederlands', pt: 'Português' };
+function pageKey(u) {
+  try { var x = new URL(String(u || '').trim()); var h = x.host.indexOf('www.') === 0 ? x.host.slice(4) : x.host; var p = x.pathname; while (p.length > 1 && p.charAt(p.length - 1) === '/') p = p.slice(0, -1); if (p === '/') p = ''; return h + p + x.search; }
+  catch (e) { return String(u || ''); }
+}
+var TRACKED = {};
 async function scan(prefix) {
   var u = $('url').value.trim();
   if (!u) return toast('paste a shop URL first', 'bad');
@@ -301,19 +328,56 @@ function trackBar() { return '<div style="margin-top:12px;display:flex;gap:8px;f
   + '<label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="separate" style="width:auto" onchange="markCovered()"> also watch ticked sub-categories separately</label></div>'; }
 function menuNode(n) {
   var kids = (n.children || []).length ? '<div class="kids">' + n.children.map(menuNode).join('') + '</div>' : '';
-  if (!n.url) return '<div><div class="muted" style="padding:4px 0">▸ ' + esc(n.title || n.label) + '</div>' + kids + '</div>';
-  return '<div data-node="' + esc(n.id) + '"><label><input type="checkbox" class="pick" onchange="markCovered()" data-url="' + esc(n.url) + '" data-name="' + esc(n.name) + '" data-shortcut="' + esc(n.shortcut) + '" data-category="' + esc(n.category || '') + '" data-qualifier="' + esc(n.qualifier || '') + '">'
+  if (!n.url) return '<div class="tnode tgroup"><div class="muted" style="padding:4px 0">▸ ' + esc(n.title || n.label) + '</div>' + kids + '</div>';
+  var tr = TRACKED[pageKey(n.url)];
+  var multi = SHOP && (SHOP.langs || []).length > 1;
+  var q = (n.name + ' ' + n.label + ' ' + (n.category || '') + ' ' + (n.qualifier || '') + ' ' + n.shortcut).toLowerCase();
+  return '<div class="tnode" data-node="' + esc(n.id) + '" data-lang="' + esc(n.lang || (SHOP && SHOP.lang) || '') + '" data-q="' + esc(q) + '" data-tracked="' + (tr ? 1 : 0) + '"><label><input type="checkbox" class="pick" onchange="markCovered()" data-url="' + esc(n.url) + '" data-name="' + esc(n.name) + '" data-shortcut="' + esc(n.shortcut) + '" data-category="' + esc(n.category || '') + '" data-qualifier="' + esc(n.qualifier || '') + '"' + (tr ? ' disabled' : '') + '>'
     + '<span><b>' + esc(n.name) + '</b> <code>/' + esc(n.shortcut) + '</code>' + (n.count != null ? ' <span class="muted">· ' + n.count + ' items</span>' : '')
+    + (multi ? ' <span class="ltag">' + esc(String(n.lang || SHOP.lang || '').toUpperCase()) + '</span>' : '')
+    + (tr ? ' <span class="ttag">tracked as ' + esc(tr.name) + (tr.shortcut ? ' /' + esc(tr.shortcut) : '') + '</span>' : '')
     + '<span class="covered muted" style="display:none"> · covered by the category above</span><br><span class="muted">shop: “' + esc(n.label) + '” · <a href="' + esc(n.url) + '" target="_blank" rel="noopener">open</a></span></span></label>' + kids + '</div>';
 }
 function renderMenu(r) {
+  TRACKED = {};
+  (SITES || []).forEach(function (x) { TRACKED[pageKey(x.url)] = x; });
+  var langs = (r.langs || []).filter(Boolean);
+  var tools = '<div class="ttools"><input id="tq" placeholder="search categories… (flower, hash, cbd)" oninput="filterTree()">'
+    + '<button class="ghost" onclick="tickShown(true)">tick shown</button><button class="ghost" onclick="tickShown(false)">untick all</button>'
+    + '<button class="ghost" id="tfold" onclick="foldTree()">collapse</button>'
+    + '<label class="muted" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="thide" style="width:auto" onchange="filterTree()"> hide tracked</label></div>'
+    + (langs.length > 1 ? '<div class="tlangs"><span class="muted">this shop has ' + langs.length + ' languages:</span> ' + langs.map(function (l) { return '<label class="lchip"><input type="checkbox" value="' + esc(l) + '"' + (l === r.lang ? ' checked' : '') + ' onchange="filterTree()" style="width:auto"> ' + esc(LANG_NAME[l] || l) + '</label>'; }).join('') + '</div>' : '')
+    + '<div class="muted" id="tcount" style="font-size:12px;margin:6px 0"></div>';
   var visible = r.nodes.filter(function (n) { return !n.hidden; });
   var hidden = r.nodes.filter(function (n) { return n.hidden; });
   $('msg').innerHTML = '<b>' + esc(r.siteName) + '</b> · ' + esc(r.lang) + ' · from ' + esc(r.via)
-    + ' · prefix <input id="prefix" value="' + esc(r.prefix) + '" maxlength="4" style="width:64px;display:inline-block;text-transform:uppercase"> <button class="ghost" onclick="scan($(\\'prefix\\').value.trim().toUpperCase())">rename</button>';
-  $('tree').innerHTML = visible.map(menuNode).join('')
+    + ' · prefix <input id="prefix" value="' + esc(r.prefix) + '" maxlength="5" style="width:72px;display:inline-block;text-transform:uppercase"> <button class="ghost" onclick="scan($(\\'prefix\\').value.trim().toUpperCase())">rename</button>';
+  $('tree').innerHTML = tools + visible.map(menuNode).join('')
     + (hidden.length ? '<details><summary>not in the shop menu</summary>' + hidden.map(menuNode).join('') + '</details>' : '') + trackBar();
+  filterTree();
 }
+// search, language and "hide tracked" decide which rows show; a group shows when any child does
+function filterTree() {
+  var q = (($('tq') || {}).value || '').toLowerCase().trim();
+  var langUi = document.querySelector('#tree .tlangs');
+  var langs = Array.prototype.map.call(document.querySelectorAll('#tree .tlangs input:checked'), function (x) { return x.value; });
+  var hide = $('thide') && $('thide').checked;
+  var nodes = Array.prototype.slice.call(document.querySelectorAll('#tree .tnode')).reverse();
+  var shown = 0, total = 0;
+  nodes.forEach(function (el) {
+    var group = el.classList.contains('tgroup');
+    var ok = !group && (!q || el.dataset.q.indexOf(q) >= 0) && (!langUi || !el.dataset.lang || langs.indexOf(el.dataset.lang) >= 0) && !(hide && el.dataset.tracked === '1');
+    if (!ok && el.querySelector(':scope > .kids > .tnode:not(.off)')) ok = true;
+    el.classList.toggle('off', !ok);
+    if (!group) { total++; if (ok) shown++; }
+  });
+  if ($('tcount')) $('tcount').textContent = shown === total ? total + ' categories' : shown + ' of ' + total + ' categories shown';
+}
+function tickShown(on) {
+  document.querySelectorAll('#tree input.pick').forEach(function (b) { if (!b.disabled) b.checked = on && !b.closest('.off'); });
+  markCovered();
+}
+function foldTree() { var t = $('tree'); t.classList.toggle('folded'); $('tfold').textContent = t.classList.contains('folded') ? 'expand' : 'collapse'; }
 function crawlNode(n) {
   var kids = (n.children || []).length ? '<div class="kids">' + n.children.map(crawlNode).join('') + '</div>' : '';
   return '<div data-node="c"><label><input type="checkbox" class="pick" onchange="markCovered()" data-url="' + esc(n.url) + '" data-name="' + esc(n.name) + '"' + (n.items ? '' : ' disabled') + '><span><b>' + esc(n.name) + '</b> <span class="muted">' + (n.items ? '· ' + n.items + ' items' : '· no items here') + '</span><span class="covered muted" style="display:none"> · covered by the section above</span></span></label>' + kids + '</div>';
@@ -337,14 +401,14 @@ async function track() {
   var sep = $('separate') && $('separate').checked;
   var picked = Array.prototype.slice.call(document.querySelectorAll('#tree input.pick:checked')).filter(function (b) { return sep || !coveredBy(b); });
   if (!picked.length) return toast('nothing ticked', 'bad');
-  var ok = 0;
+  var ok = 0, skipped = 0;
   for (var i = 0; i < picked.length; i++) {
     var b = picked[i];
     // each ticked category is added with ITS OWN url (1.5 posted the pasted URL for every one)
     try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: b.dataset.url, name: b.dataset.name, shortcut: b.dataset.shortcut || null, category: b.dataset.category || null, qualifier: b.dataset.qualifier || null }) }); ok++; }
-    catch (e) { toast(b.dataset.name + ': ' + e.message, 'bad'); }
+    catch (e) { if (e.message.indexOf('already tracked') >= 0) skipped++; else toast(b.dataset.name + ': ' + e.message, 'bad'); }
   }
-  toast(ok + ' tracked'); $('tree').innerHTML = ''; $('msg').textContent = ''; load();
+  toast(ok + ' tracked' + (skipped ? ' · ' + skipped + ' already tracked' : '')); $('tree').innerHTML = ''; $('msg').textContent = ''; load();
 }
 async function addPlain() {
   var u = $('url').value.trim();
