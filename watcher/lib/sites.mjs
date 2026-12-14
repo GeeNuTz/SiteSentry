@@ -146,21 +146,33 @@ export const MIN_INTERVAL_MINUTES = 300;
 export function dueSites(data, now = Date.now()) {
   // A shop that told us "retry after 16:18" must not be touched until 16:18. Asking during the
   // cooldown (even just to be refused) restarts the shop's timer, which is what kept the loop alive.
+  // After a block, only ONE watch per shop goes per sweep until the shop answers normally again:
+  // GV Flower tests the water, GV Hash waits for the next sweep instead of following straight away.
+  const probing = new Set();
   return data.sites.filter((s) => {
-    if (s.enabled === false) return false;
-
+    const due = isDue(s, now);
+    if (!due) return false;
     let host = '';
     try { host = new URL(s.url).host; } catch { /* unusable url */ }
-    const until = host ? coolingDown(host) : null;
-    if (until && now < until) {
-      // Keep the visible "next HH:MM" honest without touching the network.
-      s.retryAt = Math.max(s.retryAt || 0, until);
-      return false;
+    if (host && recentlyBlocked(host, now)) {
+      if (probing.has(host)) return false;
+      probing.add(host);
     }
-
-    if (s.retryAt && now >= s.retryAt) return true;
-    return (s.lastChecked || 0) + Math.max(1, s.intervalMinutes) * 60000 <= now;
+    return true;
   });
+}
+function isDue(s, now) {
+  if (s.enabled === false) return false;
+  let host = '';
+  try { host = new URL(s.url).host; } catch { /* unusable url */ }
+  const until = host ? coolingDown(host, now) : null;
+  if (until && now < until) {
+    // Keep the visible "next HH:MM" honest without touching the network.
+    s.retryAt = Math.max(s.retryAt || 0, until);
+    return false;
+  }
+  if (s.retryAt && now >= s.retryAt) return true;
+  return (s.lastChecked || 0) + Math.max(1, s.intervalMinutes) * 60000 <= now;
 }
 
 
@@ -170,6 +182,8 @@ async function getJson(url) {
   let host = '';
   try { host = new URL(url).host; } catch { return null; }
   if (coolingDown(host)) return null;
+  await hostTurn(host);
+  if (coolingDown(host)) return null;                // another watch was blocked while we waited
   let res;
   try {
     res = await netFetch(url, { redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': UA, accept: 'application/json' } });
@@ -181,6 +195,7 @@ async function getJson(url) {
     return null;
   }
   if (!res.ok) return null;
+  hostOk(host);
   try { return { body: JSON.parse(await res.text()), header }; } catch { return null; }
 }
 
@@ -251,6 +266,7 @@ async function fetchPage(url, authName) {
     const at = new Date(wait).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
     throw new Error(`cooling down until ${at} (${tz}) after the shop rate-limited us`);
   }
+  await hostTurn(host);
 
   const res = await netFetch(url, {
     redirect: 'follow',
@@ -265,10 +281,12 @@ async function fetchPage(url, authName) {
     // Shopify/Cloudflare rate limits: back off instead of hammering the same host.
     const retry = Number(res.headers.get('retry-after'));
     const mins = Number.isFinite(retry) && retry > 0 ? retry / 60 : 0;
-    coolDown(host, mins);                     // escalates on repetition
+    // The message shows when WE will ask again (the shop's Retry-After or our longer escalation),
+    // not just the shop's header: the log said "retry after 15:40" while the dashboard said 07:53.
+    const waited = coolDown(host, mins);                     // escalates on repetition
     // Time is shown in the viewer's zone, never UTC: "until 13:34 UTC" when the clock says 14:43
     // is exactly the confusion this avoids. The store carries the zone; fall back to the host's.
-    const untilAt = new Date(Date.now() + mins * 60000);
+    const untilAt = new Date(Date.now() + waited * 60000);
     const tz = process.env.BOT_TZ || 'Europe/Vienna';
     const until = untilAt.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
     throw new Error(`HTTP ${res.status} — rate limited, retry after ${until} (${tz})`);
@@ -279,6 +297,7 @@ async function fetchPage(url, authName) {
     throw new Error(`HTTP ${res.status} — the shop blocks automated requests (retry in 6 h)`);
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  hostOk(host);
   return res.text();
 }
 
@@ -291,18 +310,21 @@ const VARIANTS_TTL = Number(process.env.VARIANTS_TTL_MS || 6 * 3600 * 1000);
 // Host cooldowns survive a restart: a shop that told us 429 does not want to hear from us in 10 s.
 // fileURLToPath, not URL.pathname: .pathname gives '/C:/Users/Gee%20N/...' on Windows, which is no path at all
 const BACKOFF_FILE = join(DATA_DIR, 'backoff.json');
+const RECENT_MS = 24 * 3600e3;
 function loadBackoff() {
   try {
     const raw = JSON.parse(readFileSync(BACKOFF_FILE, 'utf8'));
     const now = Date.now();
-    return new Map(Object.entries(raw).filter(([, until]) => Number(until) > now));
+    // Expired entries are kept for a day: they mark a shop that blocked us recently, so the first
+    // requests after the block are paced (see dueSites). Older versions simply ignore them.
+    return new Map(Object.entries(raw).filter(([, until]) => Number(until) > now - RECENT_MS).map(([h, u]) => [h, Number(u)]));
   } catch { return new Map(); }
 }
 const retryUntil = loadBackoff();
 function saveBackoff() {
   try {
     const out = {};
-    for (const [host, until] of retryUntil) if (until > Date.now()) out[host] = until;
+    for (const [host, until] of retryUntil) if (until > Date.now() - RECENT_MS) out[host] = until;
     mkdirSync(dirname(BACKOFF_FILE), { recursive: true });
     writeFileSync(BACKOFF_FILE, JSON.stringify(out, null, 2));
   } catch { /* best effort */ }
@@ -325,9 +347,35 @@ export function resetCooldown(host) {
   if (hostStrikes.delete(host)) saveBackoff();
   if (retryUntil.delete(host)) saveBackoff();
 }
-export function coolingDown(host) {
+export function coolingDown(host, now = Date.now()) {
   const until = retryUntil.get(host);
-  return until && until > Date.now() ? until : null;
+  return until && until > now ? until : null;
+}
+/** A shop that blocked us in the last 24 h and has not answered normally since. */
+export function recentlyBlocked(host, now = Date.now()) {
+  const until = retryUntil.get(host);
+  return !!until && until > now - RECENT_MS;
+}
+
+// ---------------------------------------------------------------- one request at a time per shop
+// GV Flower and GV Hash fell due in the same minute and were fetched seconds apart, and the size
+// reader added a product page every 8 s on top: from Shopify's side, one address asking for a lot.
+// Every request to a host now takes a turn at least SITES_HOST_GAP_MS apart (default 10 s), across
+// all watches, the size reader and manual checks. Reserved test hosts (*.test, localhost) are exempt.
+const HOST_GAP_MS = Math.max(0, Number(process.env.SITES_HOST_GAP_MS ?? 10000));
+const nextSlot = new Map();
+async function hostTurn(host) {
+  if (!HOST_GAP_MS || !host || /(^|\.)(test|localhost)$|^127\./.test(host)) return;
+  const now = Date.now();
+  const slot = Math.max(now, nextSlot.get(host) || 0);
+  nextSlot.set(host, slot + HOST_GAP_MS);
+  if (slot > now) await new Promise((r) => setTimeout(r, slot - now));
+}
+/** The shop answered normally: forget its strikes and its "recently blocked" mark. */
+function hostOk(host) {
+  hostStrikes.delete(host);
+  const until = retryUntil.get(host);
+  if (until && until <= Date.now()) { retryUntil.delete(host); saveBackoff(); }
 }
 
 // "Only 2 left", "Plus que 1 en stock", "Nur noch 3 auf Lager", "Quedan 2": the small print some
@@ -365,6 +413,8 @@ async function fetchVariants(url, authName = null) {
   }
 
   try {
+    await hostTurn(host);
+    if (coolingDown(host)) return { variants: [], reason: 'cooling down' };
     const res = await netFetch(url, {
       redirect: 'follow',
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -396,6 +446,8 @@ async function enrichVariants(items, perRun = 3, authName = null) {
 
   for (const it of queue) {
     if (queue.indexOf(it) > 0) await new Promise((r) => setTimeout(r, 2000));
+    let h = ''; try { h = new URL(it.url).host; } catch { /* no url */ }
+    if (h && coolingDown(h)) break;               // blocked mid-run: stop, do not knock again
     const got = await fetchVariants(it.url, authName);
     if (got.variants && got.variants.length) {
       it.variants = got.variants;
@@ -1076,9 +1128,14 @@ export async function checkSite(site, opts = {}) {
   });
 
   if (site.deep) {
-    if (opts.refreshVariants) {
+    // Shopify JSON and the Woo API already gave every size and its stock: "sizes" must not throw
+    // that away and open 10 product pages (that is what got GV blocked). On those shops the product
+    // page is only read for "only N left", one or two per check.
+    const fromFeed = via === 'shopify-json' || via === 'woo-store';
+    if (opts.refreshVariants && !fromFeed) {
       for (const p of site.products) { delete p.variantsAt; delete p.variantsFailedAt; delete p.variantsError; }
     }
+    if (fromFeed && opts.perRun) opts = { ...opts, perRun: Math.min(opts.perRun, 2) };
     // A newly added shop with 14 products and one ladder per check took 14 checks (≈70 h at 300 min)
     // to show sizes — "sizes pending" for days. Products that never had a ladder are read up to 10
     // per check (8 s apart); after that, one refresh per check keeps the 6 h TTL rolling.

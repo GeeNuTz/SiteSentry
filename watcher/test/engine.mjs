@@ -202,3 +202,30 @@ test('"only N left": WooCommerce numbers and product-page small print', async ()
   assert.equal(Sites.detectLeft('Quedan 4 unidades'), 4);
   assert.equal(Sites.detectLeft('250 in stock'), null);
 });
+
+// ---------------------------------------------------------------- 1.38.5: polite to rate-limiting shops
+test('after a block, one watch per shop goes per sweep; a normal answer lifts that', async () => {
+  const host = 'gv.example.com';
+  Sites.coolDown(host, 60);                          // blocked: one hour
+  const later = Date.now() + 2 * 3600e3;             // two hours on: the block is over, the memory is not
+  const data = { sites: [
+    { id: 'a', url: `https://${host}/collections/weed`, enabled: true, intervalMinutes: 300, lastChecked: 0 },
+    { id: 'b', url: `https://${host}/collections/hash`, enabled: true, intervalMinutes: 300, lastChecked: 0 },
+    { id: 'c', url: 'https://other.example.com/x', enabled: true, intervalMinutes: 300, lastChecked: 0 },
+  ] };
+  assert.deepEqual(Sites.dueSites(data, Date.now()).map((s) => s.id), ['c'], 'nothing goes to GV during the block');
+  assert.deepEqual(Sites.dueSites(data, later).map((s) => s.id), ['a', 'c'], 'GV Hash waits while GV Flower tests the water');
+  assert.equal(Sites.recentlyBlocked(host, later), true);
+  Sites.resetCooldown(host);
+});
+
+test('a 429 message names the time we will really ask again', async () => {
+  routes.set('https://shop.test/collections/limited', () => ({ status: 429, body: 'slow down', headers: { 'retry-after': '60' } }));
+  const site = newSite({ id: 'lim', url: 'https://shop.test/collections/limited' });
+  const r = await Sites.checkSite(site).catch((e) => ({ error: e.message }));
+  const msg = r.error || site.error || '';
+  assert.ok(Sites.coolingDown('shop.test'), 'the host is cooling down');
+  const until = new Date(Sites.coolingDown('shop.test')).toLocaleTimeString('en-GB', { timeZone: process.env.BOT_TZ || 'Europe/Vienna', hour: '2-digit', minute: '2-digit' });
+  if (/HTTP 429/.test(msg)) assert.match(msg, new RegExp(until), 'message time = real cooldown');
+  Sites.resetCooldown('shop.test');
+});

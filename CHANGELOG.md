@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.9.5] - 2026-12-14
+
+### 🐢 Polite to shops that rate-limit (engine sync with Madame Haze 1.38.5)
+
+GV (Shopify) kept SiteSentry and the bot blocked for hours. The log showed requests every 90 s after the shop
+had said "retry in an hour", and every request during a block restarts it. The engine (`watcher/lib/sites.mjs`,
+byte-identical to the bot's) now:
+
+- **Takes turns per shop.** Every request to a host waits until at least `SITES_HOST_GAP_MS` (default 10 s) after
+  the previous one. That covers all watches, the size reader and manual checks. Before, GV Flower and GV Hash
+  went seconds apart.
+- **Tests the water after a block.** For 24 h after a shop blocked us, only one watch per shop goes per sweep,
+  until the shop answers normally. Before, every watch of that shop followed straight after the first.
+- **Stops mid-run when blocked.** If a shop blocks while sizes are being read, the size reader stops instead of
+  knocking again.
+- **Keeps Shopify and Woo sizes from the feed.** "Sizes" no longer throws away the ladders the feed gave and
+  opens 10 product pages (the fastest way to get blocked). On those shops a product page is read only for
+  "only N left", at most 2 per check.
+- **Gives the real time in the message.** "Retry after HH:MM" now shows when we will ask again (the shop's
+  Retry-After or our longer escalation). Before, the log said 15:40 while the dashboard said 07:53.
+- **Forgets a block after a normal answer.** Strikes and the "recently blocked" mark are cleared when the shop
+  answers normally.
+
+Tests: 2 new engine tests (one watch per shop after a block; the message time is the real cooldown).
+
 ## [1.9.4] - 2026-12-14
 
 ### ⚙️ Settings in the app: optional Telegram alerts, updates, data folder
