@@ -43,8 +43,8 @@ npm test                      # 40 checks, no dependencies to install
 node serve.mjs --open         # dashboard + watcher: http://127.0.0.1:8789
 ```
 
-Double-click `start.sh` (Linux) or `start.bat` (Windows) to do the same thing. Telegram alerts need two variables;
-copy `.env.example` and fill them in:
+Double-click `start.sh` (Linux) or `start.bat` (Windows) to do the same thing. Telegram alerts are **optional**: SiteSentry runs fine without a bot. To get them, open **Settings** at the bottom of the
+dashboard, paste a bot token and a chat id, and press **Send a test**. Or set two variables:
 
 ```bash
 export SITESENTRY_BOT_TOKEN=123456:ABC…   SITESENTRY_CHAT_ID=123456789
@@ -79,6 +79,16 @@ node cli.mjs test-notify
   - For anything else, set `SITESENTRY_ALLOWED_HOSTS`.
   - When you open it to your network, set `SITESENTRY_TOKEN` and open `/?token=…` once in each browser.
 
+### Settings
+
+The **Settings** panel at the bottom of the dashboard has:
+
+- **Telegram alerts**, optional: a bot token from @BotFather and a chat, with **Send a test**. They're saved in
+  `config.json` in the data folder, readable by your user only. SiteSentry needs no bot; without one, changes
+  only show in the dashboard.
+- **Updates**: checks GitHub Releases for a newer version.
+- **Data folder**: where it's stored.
+
 ## 🧩 Desktop app
 
 `desktop/` wraps the same dashboard in a window. It stores data in your user profile, not inside the app.
@@ -93,7 +103,8 @@ Every variable is listed in [`.env.example`](.env.example). These are the ones y
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `SITESENTRY_BOT_TOKEN`, `SITESENTRY_CHAT_ID` | — | Telegram alerts (`BOT_TOKEN`, `CHAT_ID` also accepted) |
+| `SITESENTRY_BOT_TOKEN`, `SITESENTRY_CHAT_ID` | — | optional Telegram alerts (`BOT_TOKEN`, `CHAT_ID` also accepted). Easier: **Settings** at the bottom of the dashboard. The environment wins over the panel. |
+| `SITESENTRY_REPO` | `GeeNuTz/SiteSentry` | where Settings → Updates looks for new releases |
 | `SITESENTRY_HOST` / `SITESENTRY_PORT` | `127.0.0.1` / `8789` | dashboard address |
 | `SITESENTRY_TOKEN` | — | dashboard token |
 | `SITESENTRY_DATA` | `watcher/data` | where sites, cooldowns, the alert queue and logins live |

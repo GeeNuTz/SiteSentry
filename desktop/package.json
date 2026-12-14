@@ -1,6 +1,6 @@
 {
   "name": "sitesentry-desktop",
-  "version": "1.9.2",
+  "version": "1.9.4",
   "private": true,
   "type": "module",
   "description": "SiteSentry as a desktop app: the same dashboard in a window",

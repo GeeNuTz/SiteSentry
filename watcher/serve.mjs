@@ -10,7 +10,7 @@
 // Engine: lib/ (identical to the Madame Haze bot). Runtime: runner.mjs.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { Sites, FILE, runSiteCheck, startWatching, notifyConfigured } from './runner.mjs';
+import { Sites, FILE, DATA, runSiteCheck, startWatching, notifyConfigured, telegramSettings, saveTelegramSettings, sendTelegram } from './runner.mjs';
 
 const PORT = Number(process.env.SITESENTRY_PORT) || 8789;
 const HOST = process.env.SITESENTRY_HOST || '127.0.0.1';
@@ -46,6 +46,29 @@ function guard(req) {
     if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) return [415, 'send JSON (content-type: application/json)'];
   }
   return null;
+}
+
+// Releases are tagged vX.Y.Z on GitHub (SITESENTRY_REPO, default GeeNuTz/SiteSentry). Checked at most
+// once an hour; no network just says "could not check".
+const REPO = process.env.SITESENTRY_REPO || 'GeeNuTz/SiteSentry';
+let updateCache = { at: 0, value: null };
+const newer = (a, b) => { const p = (v) => String(v).replace(/^v/, '').split('.').map((x) => parseInt(x, 10) || 0); const [x, y] = [p(a), p(b)]; for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function checkUpdates(force = false) {
+  if (!force && updateCache.value && Date.now() - updateCache.at < 3600e3) return updateCache.value;
+  let value;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { 'user-agent': 'sitesentry', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
+    if (r.status === 404) value = { current: VERSION, repo: REPO, error: 'no release published yet' };
+    else if (!r.ok) value = { current: VERSION, repo: REPO, error: `GitHub answered ${r.status}` };
+    else {
+      const j = await r.json();
+      const latest = String(j.tag_name || '').replace(/^v/, '');
+      value = { current: VERSION, latest, repo: REPO, available: newer(latest, VERSION), url: j.html_url, notes: String(j.body || '').slice(0, 1500),
+        assets: (j.assets || []).map((a) => ({ name: a.name, url: a.browser_download_url })) };
+    }
+  } catch (e) { value = { current: VERSION, repo: REPO, error: `could not reach GitHub (${e.message})` }; }
+  updateCache = { at: Date.now(), value };
+  return value;
 }
 
 // What the dashboard needs to render one site.
@@ -84,6 +107,35 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/status' && req.method === 'GET') {
       return json(res, 200, { version: VERSION, watching: WATCH, telegram: notifyConfigured(), sites: Sites.loadSites(FILE).sites.length });
     }
+    // ---------------- settings: optional Telegram alerts (SiteSentry works without them)
+    if (url.pathname === '/api/settings' && req.method === 'GET') {
+      const t = telegramSettings();
+      return json(res, 200, { telegram: { on: notifyConfigured(), token: t.token ? t.token.split(':')[0] + ':…' + t.token.slice(-4) : '', chat: t.chat, tokenFromEnv: t.tokenFromEnv, chatFromEnv: t.chatFromEnv }, data: DATA, version: VERSION });
+    }
+    if (url.pathname === '/api/settings' && req.method === 'POST') {
+      const b = await body(req);
+      const patch = {};
+      if (typeof b.botToken === 'string') {
+        const t = b.botToken.trim();
+        if (t && !/^\d{5,}:[A-Za-z0-9_-]{30,}$/.test(t)) return json(res, 400, { error: 'that does not look like a bot token (123456:ABC…) — get one from @BotFather' });
+        patch.botToken = t;
+      }
+      if (typeof b.chatId === 'string') {
+        const c = b.chatId.trim();
+        if (c && !/^-?\d{3,20}$/.test(c) && !/^@\w{4,}$/.test(c)) return json(res, 400, { error: 'chat id is a number (123456789, -1001234567890) or @channelname' });
+        patch.chatId = c;
+      }
+      saveTelegramSettings(patch);
+      return json(res, 200, { ok: true, on: notifyConfigured() });
+    }
+    if (url.pathname === '/api/settings/test' && req.method === 'POST') {
+      if (!notifyConfigured()) return json(res, 400, { error: 'set a bot token and a chat first' });
+      const ok = await sendTelegram('🛰 <b>SiteSentry</b> test — alerts will arrive here.');
+      return ok ? json(res, 200, { ok: true }) : json(res, 400, { error: 'Telegram refused it — check the token, and that the bot was started in (or added to) that chat' });
+    }
+    // ---------------- updates: is there a newer release on GitHub?
+    if (url.pathname === '/api/updates' && req.method === 'GET') return json(res, 200, await checkUpdates(url.searchParams.get('force') === '1'));
+
     if (url.pathname === '/api/sites' && req.method === 'GET') return json(res, 200, Sites.loadSites(FILE).sites.map(summarise));
 
     if (url.pathname === '/api/tree' && req.method === 'POST') {
@@ -224,6 +276,30 @@ a{color:inherit}
     <div id="tree" class="tree"></div>
   </div>
   <div class="card" id="sites"></div>
+  <details class="card" id="settings-card" ontoggle="if(this.open){loadSettings();loadUpdates(false)}">
+    <summary style="cursor:pointer"><b>Settings</b> <span class="muted">— optional Telegram alerts, updates, data folder</span></summary>
+    <div style="margin-top:12px">
+      <b>Telegram alerts</b> <span class="muted">— optional. Without them, changes still show here.</span>
+      <div class="muted" id="tg-status" style="margin:6px 0 10px">—</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+        <div style="flex:3 1 260px"><label class="muted">Bot token (from @BotFather; empty + save = off)</label><input id="tg-token" type="password" autocomplete="off" placeholder="123456789:AA…"></div>
+        <div style="flex:2 1 200px"><label class="muted">Chat id or @channel</label><input id="tg-chat" placeholder="1036162174"></div>
+        <button onclick="saveTg()">Save</button>
+        <button class="ghost" onclick="testTg()">Send a test</button>
+      </div>
+      <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">How to set it up</summary>
+        <ol class="muted" style="font-size:13px">
+          <li>In Telegram open <b>@BotFather</b>, send <code>/newbot</code>, copy the token. You can also reuse your Madame Haze bot's token.</li>
+          <li>Send your bot <code>/start</code> (or add it to a group or channel). Your own chat id: send <code>/start</code> to <b>@userinfobot</b>.</li>
+          <li>Save both here and press <b>Send a test</b>.</li>
+        </ol>
+        <p class="muted" style="font-size:13px">Saved in <code>config.json</code> in the data folder, readable by your user only. <code>SITESENTRY_BOT_TOKEN</code> / <code>SITESENTRY_CHAT_ID</code> in the environment win over this panel.</p>
+      </details>
+      <div style="margin-top:16px"><b>Updates</b> <div class="muted" id="upd" style="margin-top:4px">—</div>
+        <button class="ghost" style="margin-top:6px" onclick="loadUpdates(true)">Check now</button></div>
+      <div class="muted" id="about" style="margin-top:14px;font-size:12px"></div>
+    </div>
+  </details>
 </main>
 <div id="toast"></div>
 <script>
@@ -429,6 +505,42 @@ async function del(id) { if (!confirm('stop watching ' + id + ' and delete its h
 load();
 setInterval(function () { if (!document.hidden) load(); }, 30000);   // the watcher keeps working; keep the page current
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
+
+// ---------------- settings (optional Telegram) and updates
+async function loadSettings() {
+  try {
+    var s = await api('/api/settings');
+    var t = s.telegram;
+    $('tg-status').innerHTML = t.on ? '<span style="color:var(--green,#3fb950)">● on</span> · token ' + esc(t.token) + ' → chat ' + esc(t.chat) + (t.tokenFromEnv || t.chatFromEnv ? ' (from the environment)' : '')
+      : 'off — set a token and a chat to get alerts in Telegram.';
+    $('tg-token').placeholder = t.tokenFromEnv ? 'set by SITESENTRY_BOT_TOKEN' : (t.token || '123456789:AA…');
+    $('tg-token').disabled = t.tokenFromEnv;
+    if (document.activeElement !== $('tg-chat')) $('tg-chat').value = t.chat || '';
+    $('tg-chat').disabled = t.chatFromEnv;
+    $('about').innerHTML = 'SiteSentry ' + esc(s.version) + ' · data folder <code>' + esc(s.data) + '</code>';
+  } catch (e) { $('tg-status').textContent = e.message; }
+}
+async function saveTg() {
+  var b = { chatId: $('tg-chat').value };
+  if ($('tg-token').value.trim() || confirm('Save with an empty token? That switches Telegram alerts off.')) b.botToken = $('tg-token').value;
+  try { var r = await api('/api/settings', { method: 'POST', body: JSON.stringify(b) }); $('tg-token').value = ''; toast(r.on ? 'Telegram alerts on' : 'saved — alerts are off until token and chat are both set'); loadSettings(); load(); }
+  catch (e) { toast(e.message, 'bad'); }
+}
+async function testTg() {
+  try { await api('/api/settings/test', { method: 'POST', body: '{}' }); toast('test sent — check Telegram'); } catch (e) { toast(e.message, 'bad'); }
+}
+async function loadUpdates(force) {
+  try {
+    var u = await api('/api/updates' + (force ? '?force=1' : ''));
+    if (u.error) { $('upd').textContent = 'You have ' + u.current + '. ' + u.error + '.'; return; }
+    $('upd').innerHTML = u.available
+      ? '<b>' + esc(u.latest) + '</b> is out (you have ' + esc(u.current) + ') · <a href="' + esc(u.url) + '" target="_blank" rel="noopener">release page</a> '
+        + u.assets.map(function (a) { return '<a href="' + esc(a.url) + '">' + esc(a.name) + '</a>'; }).join(' · ')
+      : 'up to date — ' + esc(u.current) + ' is the latest release.';
+    if (u.available) $('status').textContent += ' · update ' + u.latest + ' available';
+  } catch (e) { $('upd').textContent = e.message; }
+}
+loadUpdates(false);
 </script>
 </body></html>`;
 

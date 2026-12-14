@@ -20,12 +20,34 @@ const OUTBOX = join(DATA, 'outbox.json');
 export const Sites = await import('./lib/sites.mjs');
 
 // ---------------------------------------------------------------- Telegram
-const TOKEN = process.env.SITESENTRY_BOT_TOKEN || process.env.BOT_TOKEN || '';
-const CHAT = process.env.SITESENTRY_CHAT_ID || process.env.CHAT_ID || '';
-export const notifyConfigured = () => Boolean(TOKEN && CHAT);
+// Optional. SiteSentry works without Telegram: changes show in the dashboard either way.
+// The bot token and chat come from the environment, or from Settings in the dashboard
+// (DATA/config.json, mode 600). The environment wins.
+const CONFIG = join(DATA, 'config.json');
+const readConfig = () => { try { return JSON.parse(readFileSync(CONFIG, 'utf8')) || {}; } catch { return {}; } };
+export function telegramSettings() {
+  const c = readConfig();
+  const envToken = process.env.SITESENTRY_BOT_TOKEN || process.env.BOT_TOKEN || '';
+  const envChat = process.env.SITESENTRY_CHAT_ID || process.env.CHAT_ID || '';
+  return {
+    token: envToken || c.botToken || '', chat: envChat || c.chatId || '',
+    tokenFromEnv: !!envToken, chatFromEnv: !!envChat,
+  };
+}
+export function saveTelegramSettings(patch) {
+  const c = { ...readConfig(), ...patch };
+  mkdirSync(DATA, { recursive: true });
+  writeFileSync(`${CONFIG}.tmp`, JSON.stringify(c, null, 2) + '\n', { mode: 0o600 });
+  renameSync(`${CONFIG}.tmp`, CONFIG);
+  return telegramSettings();
+}
+const TOKEN_ = () => telegramSettings().token;
+const CHAT_ = () => telegramSettings().chat;
+export const notifyConfigured = () => Boolean(TOKEN_() && CHAT_());
 
 /** One Telegram message (HTML). Returns true when Telegram accepted it. */
-export async function sendTelegram(text, chatId = CHAT) {
+export async function sendTelegram(text, chatId = CHAT_()) {
+  const TOKEN = TOKEN_();
   if (!TOKEN || !chatId) return false;
   try {
     const res = await fetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
@@ -50,7 +72,7 @@ const writeOutbox = (list) => {
 /** Send, or queue and retry later: an alert is never lost to a network blip. */
 export async function deliver(text, chatId) {
   if (!notifyConfigured()) return null;              // alerts not set up: the dashboard still shows changes
-  if (await sendTelegram(text, chatId || CHAT)) return true;
+  if (await sendTelegram(text, chatId || CHAT_())) return true;
   const list = readOutbox();
   list.push({ text, chatId: chatId || null, at: Date.now(), tries: 0 });
   writeOutbox(list.slice(-100));
@@ -61,7 +83,7 @@ export async function flushOutbox() {
   if (!notifyConfigured() || !existsSync(OUTBOX)) return;
   const keep = [];
   for (const a of readOutbox()) {
-    if (await sendTelegram(a.text, a.chatId || CHAT)) continue;
+    if (await sendTelegram(a.text, a.chatId || CHAT_())) continue;
     a.tries = (a.tries || 0) + 1;
     if (a.tries < 12 && Date.now() - a.at < 48 * 3600e3) keep.push(a);
   }

@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.9.4] - 2026-12-14
+
+### ⚙️ Settings in the app: optional Telegram alerts, updates, data folder
+
+SiteSentry needs no bot. Without one, changes show in the dashboard only. Telegram alerts are an option you can
+now set up from the app instead of only through environment variables.
+
+- **Settings** section at the bottom of the dashboard:
+  - **Telegram alerts:**
+    - The bot token from @BotFather and the chat id or @channel, with **Send a test**.
+    - Saved in `config.json` in the data folder (mode 600) and shown masked.
+    - `SITESENTRY_BOT_TOKEN` / `SITESENTRY_CHAT_ID` still work and win over the panel, which says so when they
+      are set.
+  - **Updates:** checks GitHub Releases (`SITESENTRY_REPO`) at most once an hour.
+  - **Data folder:** where everything is stored.
+- `runner.mjs`: `telegramSettings()` and `saveTelegramSettings()`. The token and chat are read on every send, so
+  a change in Settings takes effect without a restart.
+- New API routes: `GET`/`POST /api/settings`, `POST /api/settings/test` and `GET /api/updates`.
+- **Removed the v1 leftovers** nothing imported: `watcher/diff.mjs`, `watcher/extract.mjs`,
+  `watcher/test/diff.test.mjs` and `watcher/test/extract.test.mjs`. The engine tests (`test/diff.mjs`,
+  `test/extract.mjs`) cover the same ground against `lib/`.
+- `desktop/package.json` is the app's version again (1.9.4). 1.9.3 left it at 1.9.2.
+- README: Telegram is described as optional, with the Settings panel as the easy way.
+
 ## [1.9.3] - 2026-12-14
 
 ### 🚀 Crawled shops get the menu scan's names, and duplicates are refused
