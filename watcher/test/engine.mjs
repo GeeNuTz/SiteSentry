@@ -245,3 +245,16 @@ test('a one-size product page is an answer: its stock is kept and it is not re-f
   const other = site.products.find((p) => /other/i.test(p.name));
   assert.equal(other.stock, 'out');
 });
+
+// ---------------------------------------------------------------- 1.38.7: login-walled shops (ggas.shop)
+test('a login wall is reported as such, and query-string categories survive the menu and the crawl', async () => {
+  const wall = '<html><body><form class="woocommerce-form-login"><input name="username"><input type="password" name="password"></form></body></html>';
+  routes.set('https://gate.test/', { body: wall });
+  await assert.rejects(Sites.discoverShopTree('https://gate.test/'), (e) => e.code === 'LOGIN_REQUIRED');
+  const { discoverShop } = await import('../lib/catalog/index.mjs');
+  const menu = '<html lang="de"><body><nav><ul><li><a href="/?gg_category=flowers">Blüten</a></li><li><a href="/?gg_category=hash">Hash</a></li><li><a href="/?gg_category=extracts">Extrakte</a></li><li><a href="/mein-konto?gg_lang=en">EN</a></li></ul></nav></body></html>';
+  const shop = discoverShop(menu, 'https://gate.test/');
+  const urls = shop.nodes.map((n) => n.url);
+  assert.ok(urls.includes('https://gate.test/?gg_category=flowers'), 'a category on "/" is not the home page');
+  assert.ok(!urls.some((u) => /mein-konto/.test(u)), 'the account page is never a category');
+});

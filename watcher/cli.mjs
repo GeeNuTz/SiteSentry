@@ -33,10 +33,14 @@ if (cmd === 'list') {
 
 if (cmd === 'tree') {
   const url = positional[1];
-  if (!url) { console.error('usage: node cli.mjs tree <shop url> [--prefix GV]'); process.exit(2); }
+  if (!url) { console.error('usage: node cli.mjs tree <shop url> [--prefix GV] [--auth ggas]'); process.exit(2); }
   const { renderTree } = await import('./lib/catalog/index.mjs');
-  const shop = await Sites.discoverShopTree(url, { prefix: typeof flag('prefix') === 'string' ? flag('prefix') : undefined });
-  console.log(`${shop.siteName} · prefix ${shop.prefix} · ${shop.lang} · from ${shop.via}\n`);
+  const { profileForUrl } = await import('./lib/auth.mjs');
+  const auth = typeof flag('auth') === 'string' ? flag('auth') : profileForUrl(url);
+  let shop;
+  try { shop = await Sites.discoverShopTree(url, { prefix: typeof flag('prefix') === 'string' ? flag('prefix') : undefined, auth }); }
+  catch (e) { console.error(e.code === 'LOGIN_REQUIRED' ? `${e.message}\n  save a login in the dashboard (Settings → Site logins), or pass --auth <name>` : e.message); process.exit(1); }
+  console.log(`${shop.siteName} · prefix ${shop.prefix} · ${shop.lang} · from ${shop.via}${auth ? ` · login ${auth}` : ''}\n`);
   console.log(renderTree(shop.nodes));
   console.log('\nadd one:  node cli.mjs add <url> "<name>" 300 --shortcut <shortcut>');
   process.exit(0);
@@ -44,9 +48,11 @@ if (cmd === 'tree') {
 
 if (cmd === 'add') {
   const url = positional[1];
-  if (!url) { console.error('usage: node cli.mjs add <url> [name] [minutes] [--shortcut x]'); process.exit(2); }
+  if (!url) { console.error('usage: node cli.mjs add <url> [name] [minutes] [--shortcut x] [--auth ggas]'); process.exit(2); }
   const data = load();
-  Sites.addSite(data, { url, name: positional[2] || url, intervalMinutes: Number(positional[3]) || 300, shortcut: typeof flag('shortcut') === 'string' ? flag('shortcut') : null });
+  const { profileForUrl } = await import('./lib/auth.mjs');
+  const auth = typeof flag('auth') === 'string' ? flag('auth') : profileForUrl(url);
+  Sites.addSite(data, { url, name: positional[2] || url, intervalMinutes: Number(positional[3]) || 300, shortcut: typeof flag('shortcut') === 'string' ? flag('shortcut') : null, auth });
   Sites.saveSites(FILE, data);
   const added = data.sites[data.sites.length - 1];
   console.log(`added ${added.name} as /${added.shortcut} — the first check is a quiet baseline`);

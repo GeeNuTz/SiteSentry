@@ -137,14 +137,27 @@ function canon(href, base) {
     const u = new URL(href, base);
     if (!/^https?:$/.test(u.protocol)) return null;
     u.hash = '';
-    for (const k of [...u.searchParams.keys()]) if (/^(utm_|ref$|variant$|sort_by$|page$)/.test(k)) u.searchParams.delete(k);
+    for (const k of [...u.searchParams.keys()]) if (/^(utm_|ref$|variant$|sort_by$|page$|orderby$|paged$)|_lang$/.test(k)) u.searchParams.delete(k);
     // keep www. as the shop wrote it: some shops 301 the bare domain, some refuse it
-    return u.href.replace(/\/+(\?|$)/, '$1');
+    // trailing slashes go (/collections/x/ = /collections/x), but never the root's own "/":
+    // https://ggas.shop/?gg_category=flowers must not become https://ggas.shop?gg_category=…
+    if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, '');
+    return u.href;
   } catch { return null; }
 }
 
 function hostOf(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } }
 
+// Account, cart and login pages are never categories (the language toggles on ggas.shop point at
+// /mein-konto?gg_lang=en).
+const ACCOUNT_PATH = /\/(mein-konto|my-account|mon-compte|mi-cuenta|account|login|wp-login\.php|register|lost-password|cart|panier|warenkorb|carrito|checkout|kasse|commande|wishlist)(\/|$)/i;
+/** A URL whose category lives in the query string: ?gg_category=x, ?product_cat=x, ?category=x, ?cat=x. */
+export function categoryQuery(href) {
+  try {
+    for (const k of new URL(href).searchParams.keys()) if (/(^|_)(category|categorie|kategorie|cat|collection|product_cat|tag|type)$/i.test(k)) return k;
+  } catch { /* not a url */ }
+  return null;
+}
 const PRODUCT_PATH = /\/(products?|produit|produkt|item|p)\/[^/]+|\/[^/]+-p\d+\.html$/i;
 
 function scoreTree(root, base) {
@@ -196,7 +209,9 @@ export function cleanTree(raw, base) {
       if (href && (hostOf(href) !== host || PRODUCT_PATH.test(href))) href = null;
       const label = cleanLabel(c.label);
       const path = href ? new URL(href).pathname : '';
-      if (href && (path === '/' || path === '')) href = null;                         // home
+      // home — but /?gg_category=flowers is a category page on the same path (ggas.shop)
+      if (href && (path === '/' || path === '') && !categoryQuery(href)) href = null;
+      if (href && ACCOUNT_PATH.test(path)) href = null;                              // login, cart, account
       const isInfo = !!label && info.test(norm(label)) && !classifyCategory(label, href || '').key;
       if (href && ancestors.includes(href)) href = null;                               // repeats a parent
       if (href && seen.has(href)) {

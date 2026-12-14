@@ -43,6 +43,29 @@ function looksLoggedOut(html) {
   return /woocommerce-form-login|gg_approval_required|name="woocommerce-login-nonce"/i.test(html || '');
 }
 
+/**
+ * A page that is a login wall rather than a shop: WooCommerce's login form, a site-password gate
+ * (ggas.shop), or any page whose main form asks for a password and lists no products.
+ */
+export function isLoginPage(html) {
+  const h = String(html || '');
+  if (looksLoggedOut(h)) return true;
+  const password = /<input[^>]+type=["']?password/i.test(h);
+  const products = (h.match(/(?:\/product\/|\/produkt\/|\/produit\/|woocommerce-loop-product|product-card|"@type"\s*:\s*"Product")/gi) || []).length;
+  return password && products < 2;
+}
+
+/** The saved login whose login page is on this shop (ggas.shop → "ggas"), or null. */
+export function profileForUrl(url) {
+  let host = '';
+  try { host = new URL(url).host.replace(/^www\./, ''); } catch { return null; }
+  for (const [name, p] of Object.entries(profiles())) {
+    if (!p || !p.username || !p.password || name.startsWith('_')) continue;
+    try { if (new URL(p.loginUrl || '').host.replace(/^www\./, '') === host) return name; } catch { /* no login url */ }
+  }
+  return null;
+}
+
 async function fetchWith(jar, url) {
   const headers = { 'user-agent': UA, accept: 'text/html,application/xhtml+xml' };
   if (Object.keys(jar).length) headers.cookie = cookieHeader(jar);

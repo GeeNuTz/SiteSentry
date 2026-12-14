@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.9.7] - 2026-12-14
+
+### 🔑 Shops behind a login (ggas.shop): scan, track and check them logged in
+
+SiteSentry had no way to log in from the app. ggas.shop shows a login wall until you log in, so a scan crawled the
+login page and found nothing. This release adds logins, and syncs the engine with Madame Haze 1.38.7.
+
+- **Settings → Site logins:**
+  - save a shop login (name, username, password, login page), or delete one
+  - kept in `.auth.json` in the data folder, mode 600, in the same shape as the bot's
+  - passwords are never sent back to the page; leave the field empty to keep the stored one
+- **Login next to "Scan the shop":**
+  - *automatic* uses the login whose login page is on that shop, so `ggas.shop` finds `ggas` by itself
+  - also *no login*, or any saved profile
+  - every page tracked from that scan is checked with that login, shown as 🔑 on the site
+- **A login wall is said as such:** "this shop shows a login page — pick its login profile", and Settings opens on
+  Site logins.
+- **CLI:** `node cli.mjs tree <url> [--auth ggas]` and `add … [--auth ggas]`. They also find the saved login by
+  themselves.
+- **Engine** (`lib/sites.mjs`, `lib/auth.mjs`, `lib/catalog/menu.mjs`, byte-identical to the bot's):
+  - scans log in, and a login wall is detected
+  - `/?gg_category=flowers`-style categories survive both the menu reader and the crawl
+  - account, cart and login pages are never categories
+  - the root keeps its slash
+  - the crawl ignores the home page's "featured" list
+
+Test: a login wall is reported as such, query-string categories survive, and account pages are never categories.
+
 ## [1.9.6] - 2026-12-14
 
 ### ⚪ One-size products keep their stock (engine sync with Madame Haze 1.38.6)

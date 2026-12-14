@@ -83,6 +83,8 @@ node cli.mjs test-notify
 
 The **Settings** panel at the bottom of the dashboard has:
 
+- **Site logins**: for shops behind a login (ggas.shop). Save the login once and **Scan** uses it by itself when its
+  login page is on the shop. Every page tracked from that scan is checked logged in.
 - **Telegram alerts**, optional: a bot token from @BotFather and a chat, with **Send a test**. They're saved in
   `config.json` in the data folder, readable by your user only. SiteSentry needs no bot; without one, changes
   only show in the dashboard.

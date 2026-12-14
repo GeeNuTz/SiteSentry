@@ -716,7 +716,7 @@ export async function discoverTree(startUrl, opts = {}) {
 
   let start;
   try { start = new URL(startUrl); } catch { return { tree: null, leaves: [], pages: 0, via: 'none' }; }
-  const { betterLabel, isCallToAction, labelFromUrl } = await import('./catalog/index.mjs');
+  const { betterLabel, isCallToAction, labelFromUrl, categoryQuery } = await import('./catalog/index.mjs');
   // leafgold.fr and www.leafgold.fr are one shop: links to either count as the same site.
   const bare = (h) => h.replace(/^www\./, '');
   const host = start.host;
@@ -730,7 +730,12 @@ export async function discoverTree(startUrl, opts = {}) {
       if (/\/(product|produit)\/[^/]+/i.test(u.pathname)) return null;
       if (UTILITY.test(u.pathname)) return null;
       if (/[?&](add-to-cart|orderby|filter)/i.test(u.search)) return null;
-      return `${start.origin}${u.pathname.replace(/\/+$/, '') || '/'}`;
+      // Keep the query when it names a category (ggas.shop/?gg_category=flowers): dropping it made
+      // every category the same root page. Other parameters (tracking, sorting, language) go.
+      const keep = new URLSearchParams();
+      for (const [k, v] of u.searchParams) if (categoryQuery(`${u.origin}/?${k}=x`)) keep.set(k, v);
+      const q = keep.toString();
+      return `${start.origin}${u.pathname.replace(/\/+$/, '') || '/'}${q ? `?${q}` : ''}`;
     } catch { return null; }
   };
 
@@ -750,9 +755,17 @@ export async function discoverTree(startUrl, opts = {}) {
     if (seen.size > 1) await sleep(600);
 
     let html = '';
-    try { html = await fetchPage(url); } catch { continue; }
+    try { html = await fetchPage(url, opts.auth || null); } catch { continue; }
     if (!html) continue;
-    if (!firstHtml) firstHtml = html;           // the shop's name comes from its first page
+    if (!firstHtml) {
+      firstHtml = html;                          // the shop's name comes from its first page
+      const { isLoginPage } = await import('./auth.mjs');
+      if (isLoginPage(html)) {
+        const e = new Error(opts.auth ? `still the login page after logging in with "${opts.auth}"` : 'this shop shows a login page — pick its login profile and scan again');
+        e.code = opts.auth ? 'LOGIN_FAILED' : 'LOGIN_REQUIRED';
+        throw e;
+      }
+    }
 
     let items = 0;
     try {
@@ -771,8 +784,11 @@ export async function discoverTree(startUrl, opts = {}) {
     // section, while /achat-thca-fleurs-thca.html is the section itself.
     const lastSeg = path.split('/').filter(Boolean).pop() || '';
     const isProductPath = /\.html?$/i.test(lastSeg) && path.split('/').filter(Boolean).length > 1;
-    const looksLikeSection = !isProductPath && (SECTION_WORD.test(lastSeg) || items >= 8);
-    if (items > 0 && looksLikeSection) {
+    // ?gg_category=extracts IS a section, whatever its path: the query names it.
+    const byQuery = !!categoryQuery(url);
+    const looksLikeSection = byQuery || (!isProductPath && (SECTION_WORD.test(lastSeg) || items >= 8));
+    const isHome = !path && !new URL(url).search;     // the home page lists "featured", not a category
+    if (items > 0 && looksLikeSection && !isHome) {
       pagesFound.push({ url, name: label || path.split('/').pop() || url, items, depth: Math.max(0, depth) });
     }
 
@@ -796,6 +812,13 @@ export async function discoverTree(startUrl, opts = {}) {
   const rootNode = { url: rootUrl, name: host.replace(/^www\./, ''), items: 0, depth: 0, children: [] };
   const byPath = new Map([['', rootNode]]);
   const ensure = (page) => {
+    // A query-string category (/?gg_category=flowers) is its own node under the path it sits on;
+    // building from the path alone folded every one of them into the root.
+    if (new URL(page.url).search) {
+      const node = { url: page.url, name: page.name, items: page.items, depth: 1, children: [] };
+      rootNode.children.push(node);
+      return node;
+    }
     const parts = new URL(page.url).pathname.split('/').filter(Boolean);
     let acc = '';
     let parent = rootNode;
@@ -1217,6 +1240,15 @@ export async function discoverShopTree(url, opts = {}) {
   try { origin = new URL(url).origin; } catch { throw new Error('bad url'); }
   // the home page carries the full menu even when a category URL was pasted
   const html = await fetchPage(`${origin}/`, opts.auth || null);
+  // A login wall (ggas.shop) has no menu: say so, instead of an empty tree or a crawl of the login page.
+  const { isLoginPage } = await import('./auth.mjs');
+  if (isLoginPage(html)) {
+    const e = new Error(opts.auth
+      ? `still the login page after logging in with "${opts.auth}" — check that profile in Settings → Site logins`
+      : 'this shop shows a login page — pick its login profile and scan again');
+    e.code = opts.auth ? 'LOGIN_FAILED' : 'LOGIN_REQUIRED';
+    throw e;
+  }
   let collections = null;
   let wooCategories = null;
   const sj = await getJson(`${origin}/collections.json?limit=250`);

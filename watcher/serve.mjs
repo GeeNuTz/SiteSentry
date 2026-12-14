@@ -9,7 +9,8 @@
 // No build step, no framework: the UI is a string in this file, the API is JSON over http.
 // Engine: lib/ (identical to the Madame Haze bot). Runtime: runner.mjs.
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { Sites, FILE, DATA, runSiteCheck, startWatching, notifyConfigured, telegramSettings, saveTelegramSettings, sendTelegram } from './runner.mjs';
 
 const PORT = Number(process.env.SITESENTRY_PORT) || 8789;
@@ -80,7 +81,7 @@ function summarise(site) {
     ladders: items.filter((p) => (p.variants || []).length).length,
     outOfStock: items.filter((p) => p.stock === 'out').length,
     lastChecked: site.lastChecked || 0, retryAt: site.retryAt || 0, lastChange: site.lastChange || 0,
-    lastDiff: site.lastDiff || null, error: site.error || null, facet: site.facet || null, via: site.via || null, deep: site.deep !== false,
+    lastDiff: site.lastDiff || null, error: site.error || null, facet: site.facet || null, auth: site.auth || null, via: site.via || null, deep: site.deep !== false,
     products: items.slice(0, 200).map((p) => ({
       name: p.name, price: p.price, url: p.url || null, stock: p.stock || null, facets: p.facets || [], left: p.left ?? null,
       variants: (p.variants || []).slice(0, 12).map((v) => ({ label: v.label, price: v.price, soldOut: !!v.soldOut, left: v.left ?? null })),
@@ -133,6 +134,34 @@ const server = http.createServer(async (req, res) => {
       const ok = await sendTelegram('🛰 <b>SiteSentry</b> test — alerts will arrive here.');
       return ok ? json(res, 200, { ok: true }) : json(res, 400, { error: 'Telegram refused it — check the token, and that the bot was started in (or added to) that chat' });
     }
+    // ---------------- site logins (shops behind a login, e.g. ggas.shop). Same file and shape as the bot's
+    // .auth.json; it lives in the data folder (SITES_AUTH_FILE), mode 600, and passwords never come back.
+    if (url.pathname === '/api/logins') {
+      const file = process.env.SITES_AUTH_FILE;
+      const read = () => { try { return JSON.parse(readFileSync(file, 'utf8')) || {}; } catch { return {}; } };
+      const write = (d) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file + '.tmp', JSON.stringify(d, null, 2) + '\n', { mode: 0o600 }); renameSync(file + '.tmp', file); };
+      if (req.method === 'GET') {
+        return json(res, 200, { logins: Object.entries(read()).filter(([k, v]) => !k.startsWith('_') && v && v.username)
+          .map(([k, v]) => ({ name: k, username: v.username, loginUrl: v.loginUrl || '', hasPassword: !!v.password })) });
+      }
+      const b = await body(req);
+      const name = String(b.name || '').trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) return json(res, 400, { error: 'name: letters, digits, - and _ (e.g. ggas)' });
+      const d = read();
+      if (req.method === 'DELETE') { delete d[name]; write(d); return json(res, 200, { ok: true }); }
+      if (req.method === 'POST') {
+        const prev = d[name] || {};
+        const loginUrl = String(b.loginUrl || prev.loginUrl || '').trim();
+        if (!/^https?:\/\//i.test(loginUrl)) return json(res, 400, { error: 'login page must be a link, e.g. https://ggas.shop/mein-konto/' });
+        const username = String(b.username || prev.username || '').trim();
+        const password = String(b.password || '') || prev.password || '';
+        if (!username || !password) return json(res, 400, { error: 'username and password are required' });
+        d[name] = { username, password, loginUrl };
+        write(d);
+        return json(res, 200, { ok: true });
+      }
+    }
+
     // ---------------- updates: is there a newer release on GitHub?
     if (url.pathname === '/api/updates' && req.method === 'GET') return json(res, 200, await checkUpdates(url.searchParams.get('force') === '1'));
 
@@ -142,16 +171,29 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const target = String(b.url || '').trim();
       if (!/^https?:\/\//i.test(target)) return json(res, 400, { error: 'url must start with http:// or https://' });
+      // Shops behind a login (ggas.shop) are scanned logged in: the login picked in the form, or the
+      // saved one whose login page is on this shop. A login wall without one is said as such.
+      const { profileForUrl } = await import('./lib/auth.mjs');
+      const auth = b.auth === '' ? null : (b.auth || profileForUrl(target));
+      const loginError = (e) => e && (e.code === 'LOGIN_REQUIRED' || e.code === 'LOGIN_FAILED');
       try {
-        const shop = await Sites.discoverShopTree(target, { prefix: b.prefix || undefined });
+        const shop = await Sites.discoverShopTree(target, { prefix: b.prefix || undefined, auth });
         const count = (list) => list.reduce((n, x) => n + (x.url ? 1 : 0) + count(x.children || []), 0);
-        if (count(shop.nodes) >= 2) return json(res, 200, { kind: 'menu', ...shop });
-      } catch (e) { console.error(`menu scan failed: ${e.message}`); }
-      const crawl = await Sites.discoverTree(target, { maxDepth: b.maxDepth });
-      // 1.9.2: crawled pages get the menu scan's names, shortcuts and languages (no "J'en profite →" sites)
-      const shop = await Sites.shopFromCrawl(crawl, target, { prefix: b.prefix || undefined });
-      if (shop.nodes.length) return json(res, 200, { kind: 'menu', ...shop });
-      return json(res, 200, { kind: 'crawl', ...crawl });
+        if (count(shop.nodes) >= 2) return json(res, 200, { kind: 'menu', ...shop, auth });
+      } catch (e) {
+        if (loginError(e)) return json(res, 422, { error: e.message, needsLogin: e.code, auth });
+        console.error(`menu scan failed: ${e.message}`);
+      }
+      try {
+        const crawl = await Sites.discoverTree(target, { maxDepth: b.maxDepth, auth });
+        // 1.9.2: crawled pages get the menu scan's names, shortcuts and languages (no "J'en profite →" sites)
+        const shop = await Sites.shopFromCrawl(crawl, target, { prefix: b.prefix || undefined });
+        if (shop.nodes.length) return json(res, 200, { kind: 'menu', ...shop, auth });
+        return json(res, 200, { kind: 'crawl', ...crawl, auth });
+      } catch (e) {
+        if (loginError(e)) return json(res, 422, { error: e.message, needsLogin: e.code, auth });
+        throw e;
+      }
     }
 
     if (url.pathname === '/api/sites' && req.method === 'POST') {
@@ -167,6 +209,7 @@ const server = http.createServer(async (req, res) => {
         url: String(b.url || ''), name: String(b.name || b.url || ''), intervalMinutes: Number(b.intervalMinutes) || 300,
         facet: b.facet ? String(b.facet) : null, shortcut: b.shortcut ? String(b.shortcut) : null,
         category: b.category || null, qualifier: b.qualifier || null,
+        auth: b.auth ? String(b.auth) : null,
       });
       Sites.saveSites(FILE, data);
       return json(res, 200, { ok: true, site: summarise(data.sites[data.sites.length - 1]) });
@@ -266,9 +309,11 @@ a{color:inherit}
     <b>Add a shop</b>
     <p class="muted" style="margin:4px 0 10px">Paste the shop's address. SiteSentry reads its own menu (plus Shopify collections or WooCommerce
       categories) and shows the categories as a tree, named the same way everywhere: <b>GV Flower Δ-9 (fleurs)</b>. A ticked category
-      already covers everything under it. Nothing is tracked until you press Track.</p>
+      already covers everything under it. Shops behind a login (ggas.shop) are scanned and checked with their saved login, from
+      <b>Settings → Site logins</b>. Nothing is tracked until you press Track.</p>
     <div class="row">
       <div style="flex:3"><input id="url" placeholder="https://shop.example/"></div>
+      <div style="flex:0 0 auto"><select id="tree-auth" title="shops behind a login are scanned, and checked, with this saved login; automatic = the login saved for this shop"><option value="">login: automatic</option><option value="-">no login</option></select></div>
       <div style="flex:0 0 auto"><button onclick="scan()">Scan the shop</button></div>
       <div style="flex:0 0 auto"><button class="ghost" onclick="addPlain()" title="track exactly this page">Track this page</button></div>
     </div>
@@ -295,6 +340,17 @@ a{color:inherit}
         </ol>
         <p class="muted" style="font-size:13px">Saved in <code>config.json</code> in the data folder, readable by your user only. <code>SITESENTRY_BOT_TOKEN</code> / <code>SITESENTRY_CHAT_ID</code> in the environment win over this panel.</p>
       </details>
+      <div style="margin-top:16px"><b>Site logins</b> <span class="muted">— for shops behind a login, e.g. ggas.shop</span>
+        <div id="logins" class="muted" style="margin:6px 0">—</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+          <div style="flex:1 1 120px"><label class="muted">Name</label><input id="lg-name" placeholder="ggas"></div>
+          <div style="flex:2 1 160px"><label class="muted">Username / email</label><input id="lg-user" autocomplete="off"></div>
+          <div style="flex:2 1 160px"><label class="muted">Password (empty = keep)</label><input id="lg-pass" type="password" autocomplete="new-password"></div>
+          <div style="flex:3 1 220px"><label class="muted">Login page</label><input id="lg-url" placeholder="https://ggas.shop/mein-konto/"></div>
+          <button onclick="saveLogin()">Save login</button>
+        </div>
+        <p class="muted" style="font-size:12px">Saved in <code>.auth.json</code> in the data folder, readable by your user only; passwords are never shown again. The login page must be on the shop — that is how a scan finds it automatically.</p>
+      </div>
       <div style="margin-top:16px"><b>Updates</b> <div class="muted" id="upd" style="margin-top:4px">—</div>
         <button class="ghost" style="margin-top:6px" onclick="loadUpdates(true)">Check now</button></div>
       <div class="muted" id="about" style="margin-top:14px;font-size:12px"></div>
@@ -366,7 +422,7 @@ function siteHtml(s) {
   }).join('');
   var next = s.retryAt ? s.retryAt : (s.lastChecked || 0) + s.intervalMinutes * 60000;
   return '<div class="site">'
-    + '<h3>' + (s.enabled ? '' : '⏸ ') + esc(s.name) + (s.shortcut ? ' <code>/' + esc(s.shortcut) + '</code>' : '') + (s.facet ? ' <span class="v"><b>shelf</b>' + esc(s.facet) + '</span>' : '') + '</h3>'
+    + '<h3>' + (s.enabled ? '' : '⏸ ') + esc(s.name) + (s.shortcut ? ' <code>/' + esc(s.shortcut) + '</code>' : '') + (s.facet ? ' <span class="v"><b>shelf</b>' + esc(s.facet) + '</span>' : '') + (s.auth ? ' <span class="v" title="checked logged in">🔑 ' + esc(s.auth) + '</span>' : '') + '</h3>'
     + '<div class="muted"><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.url) + '</a></div>'
     + '<div class="muted">' + s.count + ' items · ' + s.ladders + ' with sizes · ' + s.outOfStock + ' sold out · via ' + esc(s.via || '—') + ' · checked ' + when(s.lastChecked) + (s.enabled ? ' · next ' + when(next) : '') + '</div>'
     + (s.error ? '<div class="err">' + esc(s.error) + '</div>' : '<div class="ok">ok</div>')
@@ -397,11 +453,21 @@ async function scan(prefix) {
   if (!u) return toast('paste a shop URL first', 'bad');
   $('msg').textContent = 'reading the shop menu…'; $('tree').innerHTML = ''; SHOP = null;
   try {
-    var r = await api('/api/tree', { method: 'POST', body: JSON.stringify({ url: u, prefix: prefix || undefined }) });
+    var a = $('tree-auth').value;
+    var payload = { url: u, prefix: prefix || undefined };
+    if (a === '-') payload.auth = ''; else if (a) payload.auth = a;
+    var r = await api('/api/tree', { method: 'POST', body: JSON.stringify(payload) });
     if (r.kind === 'menu') { SHOP = r; return renderMenu(r); }
+    SHOP = { auth: r.auth || null };
     $('msg').textContent = 'menu not readable · crawled ' + r.pages + ' pages';
     $('tree').innerHTML = r.tree ? crawlNode(r.tree) + trackBar() : '<span class="muted">nothing found — try a category URL and "Track this page"</span>';
-  } catch (e) { $('msg').textContent = e.message; }
+  } catch (e) {
+    if (/login page|logging in/i.test(e.message)) {
+      $('msg').innerHTML = '🔒 ' + esc(e.message);
+      $('tree').innerHTML = '<span class="muted">Pick the shop&#39;s login next to <b>Scan the shop</b>, or save it in <b>Settings → Site logins</b> (login page on this shop, e.g. https://ggas.shop/mein-konto/) — then <b>automatic</b> finds it.</span>';
+      $('settings-card').open = true; loadLogins();
+    } else $('msg').textContent = e.message;
+  }
 }
 function trackBar() { return '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button onclick="track()">Track ticked</button>'
   + '<label class="muted" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="separate" style="width:auto" onchange="markCovered()"> also watch ticked sub-categories separately</label></div>'; }
@@ -484,7 +550,7 @@ async function track() {
   for (var i = 0; i < picked.length; i++) {
     var b = picked[i];
     // each ticked category is added with ITS OWN url (1.5 posted the pasted URL for every one)
-    try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: b.dataset.url, name: b.dataset.name, shortcut: b.dataset.shortcut || null, category: b.dataset.category || null, qualifier: b.dataset.qualifier || null }) }); ok++; }
+    try { await api('/api/sites', { method: 'POST', body: JSON.stringify({ url: b.dataset.url, name: b.dataset.name, shortcut: b.dataset.shortcut || null, category: b.dataset.category || null, qualifier: b.dataset.qualifier || null, auth: (SHOP && SHOP.auth) || null }) }); ok++; }
     catch (e) { if (e.message.indexOf('already tracked') >= 0) skipped++; else toast(b.dataset.name + ': ' + e.message, 'bad'); }
   }
   toast(ok + ' tracked' + (skipped ? ' · ' + skipped + ' already tracked' : '')); $('tree').innerHTML = ''; $('msg').textContent = ''; load();
@@ -544,6 +610,28 @@ async function loadUpdates(force) {
   } catch (e) { $('upd').textContent = e.message; }
 }
 loadUpdates(false);
+
+// ---------------- site logins
+async function loadLogins() {
+  try {
+    var r = await api('/api/logins');
+    $('logins').innerHTML = r.logins.length ? r.logins.map(function (l) { return '🔑 <b>' + esc(l.name) + '</b> · ' + esc(l.username) + ' · ' + esc(l.loginUrl) + ' <button class="ghost" style="padding:2px 8px" onclick="dropLogin(\\'' + esc(l.name) + '\\')">×</button>'; }).join('<br>') : 'none saved';
+    var sel = $('tree-auth'); var keep = sel.value;
+    sel.innerHTML = '<option value="">login: automatic</option><option value="-">no login</option>' + r.logins.map(function (l) { return '<option value="' + esc(l.name) + '">🔑 ' + esc(l.name) + '</option>'; }).join('');
+    sel.value = keep;
+  } catch (e) { $('logins').textContent = e.message; }
+}
+async function saveLogin() {
+  try {
+    await api('/api/logins', { method: 'POST', body: JSON.stringify({ name: $('lg-name').value, username: $('lg-user').value, password: $('lg-pass').value, loginUrl: $('lg-url').value }) });
+    $('lg-pass').value = ''; toast('login saved'); loadLogins();
+  } catch (e) { toast(e.message, 'bad'); }
+}
+async function dropLogin(name) {
+  if (!confirm('Delete the login "' + name + '"? Sites using it will be checked without it.')) return;
+  try { await api('/api/logins', { method: 'DELETE', body: JSON.stringify({ name: name }) }); loadLogins(); } catch (e) { toast(e.message, 'bad'); }
+}
+loadLogins();
 </script>
 </body></html>`;
 
