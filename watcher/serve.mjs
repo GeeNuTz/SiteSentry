@@ -358,7 +358,10 @@ function siteHtml(s) {
     var sizes = (p.variants || []).map(function (v) { return '<span class="v' + (v.soldOut ? ' soldout' : '') + '"><b>' + esc(v.label) + '</b>' + esc(v.price || '') + (v.left != null && !v.soldOut ? ' · ' + v.left + ' left' : '') + '</span>'; }).join('');
     var tags = (p.facets || []).map(function (f) { return '<span class="v">' + esc(f) + '</span>'; }).join('');
     var name = p.url ? '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.name) + '</a>' : esc(p.name);
-    return '<div class="prod">' + name + ' ' + tags + (p.stock === 'out' ? '<span class="v soldout">sold out</span>' : '') + (p.left != null && p.stock !== 'out' ? '<span class="v">' + p.left + ' left</span>' : '') + '<br>'
+    // the same three states as the bot's /list: in stock, sold out, or not read yet
+    var known = p.stock || ((p.variants || []).length ? ((p.variants || []).every(function (v) { return v.soldOut; }) ? 'out' : 'in') : null);
+    var state = known === 'out' ? '<span class="v soldout">sold out</span>' : known === 'in' ? '<span class="v" style="color:var(--green,#3fb950)">in stock</span>' : '<span class="v muted" title="the product page has not been read yet">stock not read yet</span>';
+    return '<div class="prod">' + name + ' ' + tags + state + (p.left != null && known !== 'out' ? '<span class="v">' + p.left + ' left</span>' : '') + '<br>'
       + (sizes || '<span class="v"><b>price</b>' + esc(p.price || '—') + '</span>' + (p.variantsError ? ' <span class="muted">sizes: ' + esc(p.variantsError) + '</span>' : '')) + '</div>';
   }).join('');
   var next = s.retryAt ? s.retryAt : (s.lastChecked || 0) + s.intervalMinutes * 60000;

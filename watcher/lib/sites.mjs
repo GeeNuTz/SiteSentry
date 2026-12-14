@@ -406,7 +406,7 @@ async function fetchVariants(url, authName = null) {
       const { fetchAuthed } = await import('./auth.mjs');
       const { html } = await fetchAuthed(url, authName);
       const found = extractVariants(html).map((v) => ({ label: v.name, price: v.price, soldOut: !!v.soldOut }));
-      return { variants: found, stock: detectStock(html), left: detectLeft(html), reason: found.length ? null : 'no sizes on the page (logged in)' };
+      return { variants: found, stock: detectStock(html), left: detectLeft(html), read: true, reason: found.length ? null : 'no sizes on the page (logged in)' };
     } catch (e) {
       return { variants: [], reason: `login failed: ${String(e.message || e).slice(0, 80)}` };
     }
@@ -428,7 +428,7 @@ async function fetchVariants(url, authName = null) {
     if (!res.ok) return { variants: [], reason: `HTTP ${res.status}` };
     const body = await res.text();
     const found = extractVariants(body).map((v) => ({ label: v.name, price: v.price, soldOut: !!v.soldOut }));
-    return { variants: found, stock: detectStock(body), left: detectLeft(body), reason: found.length ? null : 'no sizes on the page' };
+    return { variants: found, stock: detectStock(body), left: detectLeft(body), read: true, reason: found.length ? null : 'no sizes on the page' };
   } catch (e) { return { variants: [], reason: e.message || 'fetch failed' }; }
 }
 
@@ -453,6 +453,17 @@ async function enrichVariants(items, perRun = 3, authName = null) {
       it.variants = got.variants;
       it.variantsAt = Date.now();
       it.stock = got.stock || null;
+      if (got.left != null) it.left = got.left; else delete it.left;
+      delete it.variantsFailedAt;
+      delete it.variantsError;
+    } else if (got.read) {
+      // The page was read and simply has no size choice (Lambo Hash, Sour Grape: one product, one
+      // price). That is an answer, not a failure: keep its stock and "only N left", and do not ask
+      // again for 6 h. Before 1.38.6 the stock was thrown away (⚪ in /list forever) and the page was
+      // re-fetched every 10 minutes as if it had failed.
+      it.variants = [];
+      it.variantsAt = Date.now();
+      it.stock = got.stock || it.stock || null;
       if (got.left != null) it.left = got.left; else delete it.left;
       delete it.variantsFailedAt;
       delete it.variantsError;
@@ -1139,7 +1150,7 @@ export async function checkSite(site, opts = {}) {
     // A newly added shop with 14 products and one ladder per check took 14 checks (≈70 h at 300 min)
     // to show sizes — "sizes pending" for days. Products that never had a ladder are read up to 10
     // per check (8 s apart); after that, one refresh per check keeps the 6 h TTL rolling.
-    const missing = site.products.filter((p) => p.url && !(p.variants && p.variants.length) && !p.variantsError).length;
+    const missing = site.products.filter((p) => p.url && !p.variantsAt && !(p.variants && p.variants.length) && !p.variantsError).length;
     const perRun = opts.perRun || (missing > 1 ? Math.min(missing, 10) : 1);
     await enrichVariants(site.products, perRun, authName);
   }

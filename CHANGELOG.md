@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.9.6] - 2026-12-14
+
+### ⚪ One-size products keep their stock (engine sync with Madame Haze 1.38.6)
+
+- **Engine:** when a product page was read and had no size choice (one product, one price), the stock it had
+  just read was thrown away, and the page was fetched again every 10 minutes as if it had failed. Now its stock
+  and "only N left" are kept, and the page waits the normal 6 h.
+- **Dashboard:** every product shows **in stock**, **sold out** or **stock not read yet**, the same three states
+  as the bot's `/list`. Before, only "sold out" was shown.
+
+Test: a one-size product keeps its stock and isn't fetched again for 6 h.
+
 ## [1.9.5] - 2026-12-14
 
 ### 🐢 Polite to shops that rate-limit (engine sync with Madame Haze 1.38.5)

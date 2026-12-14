@@ -229,3 +229,19 @@ test('a 429 message names the time we will really ask again', async () => {
   if (/HTTP 429/.test(msg)) assert.match(msg, new RegExp(until), 'message time = real cooldown');
   Sites.resetCooldown('shop.test');
 });
+
+test('a one-size product page is an answer: its stock is kept and it is not re-fetched', async () => {
+  routes.set('https://shop.test/p/lambo-hash', { body: '<html><body><h1>Lambo Hash</h1><p class="price">105,00 €</p><p>En stock</p><button>Ajouter au panier</button></body></html>' });
+  const card = (href, name, price) => `<figure class="product"><figcaption><a class="product-name" href="${href}">${name}</a> <span>${price}</span></figcaption></figure>`;
+  routes.set('https://shop.test/hash', { body: `<html><body>${card('https://shop.test/p/lambo-hash', 'Lambo Hash', '105,00 €')}${card('https://shop.test/p/other', 'Other Hash', '10,00 €')}</body></html>` });
+  routes.set('https://shop.test/p/other', { body: '<html><body><h1>Other</h1><p>Rupture de stock</p></body></html>' });
+  const site = newSite({ id: 'one', url: 'https://shop.test/hash', deep: true });
+  await Sites.checkSite(site, { perRun: 5 });
+  const lambo = site.products.find((p) => /lambo/i.test(p.name));
+  assert.ok(lambo, 'the listing was read');
+  assert.ok(lambo.variantsAt, 'page read: stamped, so it waits the 6 h TTL instead of 10 min');
+  assert.equal(lambo.variantsError, undefined);
+  assert.equal(lambo.stock, 'in', 'stock read from the page is kept (was thrown away: ⚪ forever)');
+  const other = site.products.find((p) => /other/i.test(p.name));
+  assert.equal(other.stock, 'out');
+});
