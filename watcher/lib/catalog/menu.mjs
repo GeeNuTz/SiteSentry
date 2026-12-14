@@ -85,6 +85,51 @@ function decode(s) {
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 }
 
+// ---------------------------------------------------------------- labels and languages
+
+// Banner buttons link to real categories with text that names nothing ("J'en profite →",
+// "Shop now", "Voir les Small Bud →"). They must never become the name of a category.
+const CTA = /^(j['’]en profite|je (le|la|les) veux|je prends|je d[ée]couvre|d[ée]couvrir|d[ée]couvrez|voir( plus| tout| tous| toutes)?|en savoir plus|lire|choisir|acheter|commander|profite[rz]?|shop( now)?|buy( now)?|order( now)?|see( all| more)?|view( all| more)?|learn more|read( more)?|discover|get it|jetzt( kaufen| entdecken| shoppen)?|mehr( erfahren)?|ansehen|entdecken|kaufen|zum shop|hier|ici|click here|cliquez ici)\b/i;
+/** True for button text that only says "go there". */
+export function isCallToAction(label) {
+  const t = String(label || '').trim();
+  if (!t) return true;
+  if (/[→›»➜➔▶>]\s*$/.test(t)) return true;
+  return CTA.test(t.replace(/^[^\p{L}]+/u, ''));
+}
+/** The better of two labels for the same page: a real name over a button, a category over prose. */
+export function betterLabel(a, b, url = '') {
+  if (!a) return b;
+  if (!b) return a;
+  const ctaA = isCallToAction(a); const ctaB = isCallToAction(b);
+  if (ctaA !== ctaB) return ctaA ? b : a;
+  const catA = !!classifyCategory(a, url).key; const catB = !!classifyCategory(b, url).key;
+  if (catA !== catB) return catA ? a : b;
+  return a.length <= b.length ? a : b;                      // the menu's short word over a sentence
+}
+/** A readable name from a URL when every label was a button: /achat-thca-fleurs-thca.html → "Achat Thca Fleurs Thca". */
+export function labelFromUrl(url) {
+  try {
+    const seg = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
+    return titleCase(decodeURIComponent(seg).replace(/\.(html?|php)$/i, '').replace(/[-_]+/g, ' ').trim());
+  } catch { return ''; }
+}
+
+const LANG_SEG = /^(en|fr|de|es|it|nl|pt)(?:[-_][a-z]{2})?$/i;
+/** The language a URL is written in when the shop says so: /en/…, ?lang=en, en.shop.com. */
+export function urlLang(url) {
+  try {
+    const u = new URL(url);
+    const q = u.searchParams.get('lang') || u.searchParams.get('lng') || u.searchParams.get('wpml-lang');
+    if (q && LANG_SEG.test(q)) return q.slice(0, 2).toLowerCase();
+    const first = u.pathname.split('/').filter(Boolean)[0] || '';
+    if (LANG_SEG.test(first)) return first.slice(0, 2).toLowerCase();
+    const sub = u.hostname.split('.')[0];
+    if (/^(en|fr|de)$/i.test(sub)) return sub.toLowerCase();
+  } catch { /* not a url */ }
+  return null;
+}
+
 // ---------------------------------------------------------------- 2. pick the real menu, clean it
 
 function canon(href, base) {
@@ -141,7 +186,7 @@ export function menuTree(html, base) {
  */
 export function cleanTree(raw, base) {
   const host = hostOf(base);
-  const seen = new Set();
+  const seen = new Map();
   const info = rx(taxonomy().infoPages);
   let id = 0;
   const walk = (n, ancestors) => {
@@ -154,12 +199,18 @@ export function cleanTree(raw, base) {
       if (href && (path === '/' || path === '')) href = null;                         // home
       const isInfo = !!label && info.test(norm(label)) && !classifyCategory(label, href || '').key;
       if (href && ancestors.includes(href)) href = null;                               // repeats a parent
-      if (href && seen.has(href)) href = null;
+      if (href && seen.has(href)) {
+        // Same page again: keep the first node, but take this label if it is the better name.
+        const kept = seen.get(href);
+        kept.label = betterLabel(kept.label, label, href);
+        href = null;
+      }
       const children = walk(c, href ? [...ancestors, href] : ancestors);
       if (isInfo && !children.length) continue;
       if (!href && !children.length) continue;
-      if (href) seen.add(href);
-      out.push({ id: `n${++id}`, label: label || (href ? titleCase(href.split('/').pop().replace(/[-_]/g, ' ')) : ''), url: href, children });
+      const node = { id: `n${++id}`, label: label && !(href && isCallToAction(label)) ? label : (href ? labelFromUrl(href) : label), url: href, children };
+      if (href) { seen.set(href, node); node.lang = urlLang(href); }
+      out.push(node);
     }
     return out;
   };
@@ -193,7 +244,8 @@ export function mergeShopifyCollections(nodes, collections, base) {
 export function treeFromWooCategories(cats, base) {
   const nodes = new Map();
   for (const c of cats || []) {
-    nodes.set(c.id, { id: `w${c.id}`, label: decode(c.name || ''), url: canon(c.permalink, base), count: Number(c.count) || 0, children: [], parent: c.parent || 0 });
+    const url = canon(c.permalink, base);
+    nodes.set(c.id, { id: `w${c.id}`, label: decode(c.name || ''), url, lang: urlLang(url), count: Number(c.count) || 0, children: [], parent: c.parent || 0 });
   }
   const roots = [];
   for (const n of nodes.values()) {
@@ -217,13 +269,29 @@ export function shopPrefix(siteName) {
   return words.slice(0, 3).map((w) => w[0]).join('').toUpperCase();
 }
 
-/** Site name from og:site_name, then <title>, then the host. */
+/**
+ * The shop's name. og:site_name or <title> when they actually name the shop; the domain otherwise.
+ * delta-lab.eu says og:site_name "Legal THC" (a slogan) — the bot should call it Delta Lab, not LT.
+ */
 export function siteNameOf(html = '', base = '') {
+  const host = hostOf(base);
+  const label = host.split('.').slice(0, -1).join('.') || host.split('.')[0] || '';
+  const fromDomain = label.replace(/[-_.]+/g, ' ').trim().replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+  const squash = (x) => norm(x).replace(/[^a-z0-9]/g, '');
+  const dom = squash(label);
+  const names = (x) => {
+    const q = squash(x);
+    if (!q || !dom) return false;
+    // "Leaf-gold" ↔ leafgold, "Golden Vibe" ↔ goldenvibeofficiel, "GG" ↔ ggas
+    return dom.includes(q) || q.includes(dom) || (q.length >= 3 && dom.startsWith(q.slice(0, 3)) && q.length <= dom.length + 4);
+  };
   const og = (html.match(/property=["']og:site_name["'][^>]*content=["']([^"']+)/i) || html.match(/content=["']([^"']+)["'][^>]*property=["']og:site_name/i) || [])[1];
-  if (og) return decode(og).trim();
+  if (og && names(decode(og))) return decode(og).trim();
   const title = (html.match(/<title[^>]*>([^<]+)/i) || [])[1];
-  if (title) return decode(title).split(/[|–—:\/]/)[0].trim();
-  return hostOf(base).split('.')[0];
+  if (title) {
+    for (const part of decode(title).split(/\s[|–—:\/-]\s|[|–—]/)) if (names(part)) return part.trim();
+  }
+  return fromDomain || (og ? decode(og).trim() : label);
 }
 
 /**
@@ -251,7 +319,8 @@ export function nameTree(nodes, { prefix, lang = 'en', inherit = null } = {}) {
         n.code = null;
       } else if (c.key) {
         const en = categoryName(c.key, 'en');
-        const local = lang !== 'en' ? categoryName(c.key, lang) : null;
+        const nl = n.lang || lang;
+        const local = nl !== 'en' ? categoryName(c.key, nl) : null;
         n.title = `${en}${qual ? ` ${qual.label}` : ''}`;
         n.local = local && norm(local) !== norm(en) ? local : null;
         n.code = `${c.code}${qual ? qual.code : ''}`;
@@ -271,7 +340,10 @@ export function nameTree(nodes, { prefix, lang = 'en', inherit = null } = {}) {
   // When the clash is a parent and its narrower child ('Blüten' > 'Indoor Blüten'), the parent
   // keeps the clean name; siblings at the same depth all keep their own words.
   const groups = new Map();
-  for (const n of all) groups.set(n.title, [...(groups.get(n.title) || []), n]);
+  // Clashes are judged within one language: "Fleurs" (fr) and "Flowers" (/en/) are the same
+  // category in two languages, not two categories that need the shop's words to tell apart.
+  const gk = (n) => `${n.lang || lang}|${n.title}`;
+  for (const n of all) groups.set(gk(n), [...(groups.get(gk(n)) || []), n]);
   const keepsClean = new Set();
   for (const g of groups.values()) {
     if (g.length === 1) { keepsClean.add(g[0]); continue; }
@@ -286,6 +358,8 @@ export function nameTree(nodes, { prefix, lang = 'en', inherit = null } = {}) {
       ? `${prefix} ${n.title} · ${own}`
       : `${prefix} ${n.title}${n.local ? ` (${n.local})` : ''}`;
     let sc = `${prefix}${n.code}`.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
+    // The /en/ twin of a French category gets /dlflen rather than /dlfl2.
+    if (shortcuts.has(sc) && n.lang && n.lang !== lang && !shortcuts.has(`${sc.slice(0, 8)}${n.lang}`)) sc = `${sc.slice(0, 8)}${n.lang}`;
     if (shortcuts.has(sc)) { let i = 2; while (shortcuts.has(`${sc.slice(0, 9)}${i}`)) i += 1; sc = `${sc.slice(0, 9)}${i}`; }
     shortcuts.add(sc);
     n.shortcut = sc;

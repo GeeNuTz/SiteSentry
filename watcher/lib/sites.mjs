@@ -653,18 +653,21 @@ export async function discoverTree(startUrl, opts = {}) {
 
   let start;
   try { start = new URL(startUrl); } catch { return { tree: null, leaves: [], pages: 0, via: 'none' }; }
+  const { betterLabel, isCallToAction, labelFromUrl } = await import('./catalog/index.mjs');
+  // leafgold.fr and www.leafgold.fr are one shop: links to either count as the same site.
+  const bare = (h) => h.replace(/^www\./, '');
   const host = start.host;
   const basePath = start.pathname.replace(/\/+$/, '');
 
   const norm = (href) => {
     try {
       const u = new URL(href, start.origin);
-      if (!/^https?:$/.test(u.protocol) || u.host !== host) return null;
+      if (!/^https?:$/.test(u.protocol) || bare(u.host) !== bare(host)) return null;
       if (/\.(jpg|jpeg|png|webp|svg|pdf|zip|css|js|xml)$/i.test(u.pathname)) return null;
       if (/\/(product|produit)\/[^/]+/i.test(u.pathname)) return null;
       if (UTILITY.test(u.pathname)) return null;
       if (/[?&](add-to-cart|orderby|filter)/i.test(u.search)) return null;
-      return `${u.origin}${u.pathname.replace(/\/+$/, '') || '/'}`;
+      return `${start.origin}${u.pathname.replace(/\/+$/, '') || '/'}`;
     } catch { return null; }
   };
 
@@ -672,6 +675,8 @@ export async function discoverTree(startUrl, opts = {}) {
   const rootUrl = norm(start.href);
   toVisit.set(rootUrl, host.replace(/^www\./, ''));
   const seen = new Set();
+  const labels = new Map();                   // url → best label seen on any page
+  let firstHtml = '';
   const pagesFound = [];
 
   while (toVisit.size && pagesFound.length < maxPages) {
@@ -684,6 +689,7 @@ export async function discoverTree(startUrl, opts = {}) {
     let html = '';
     try { html = await fetchPage(url); } catch { continue; }
     if (!html) continue;
+    if (!firstHtml) firstHtml = html;           // the shop's name comes from its first page
 
     let items = 0;
     try {
@@ -712,9 +718,12 @@ export async function discoverTree(startUrl, opts = {}) {
       let m;
       while ((m = re.exec(html))) {
         const abs = norm(m[1]);
-        if (!abs || seen.has(abs) || toVisit.has(abs)) continue;
+        if (!abs) continue;
         const text = stripTags(m[2]).replace(/\s+/g, ' ').trim().slice(0, 50);
         if (!text) continue;
+        // Every link to a page votes for its name; a banner's "J'en profite →" loses to the menu's word.
+        labels.set(abs, betterLabel(labels.get(abs), text, abs));
+        if (seen.has(abs) || toVisit.has(abs)) continue;
         toVisit.set(abs, text);
       }
     }
@@ -741,7 +750,11 @@ export async function discoverTree(startUrl, opts = {}) {
     parent.name = page.name || parent.name;
     return parent;
   };
-  for (const page of pagesFound) ensure(page);
+  for (const page of pagesFound) {
+    const best = labels.get(page.url) || page.name;
+    page.name = best && !isCallToAction(best) ? best : labelFromUrl(page.url) || page.name;
+    ensure(page);
+  }
 
   const prune = (n) => {
     // If this page already lists products, everything below it is a product detail page —
@@ -754,7 +767,33 @@ export async function discoverTree(startUrl, opts = {}) {
   rootNode.items = Math.max(rootNode.items, 0);
 
   const leaves = pagesFound.map((p) => ({ url: p.url, name: p.name, depth: p.depth, items: p.items }));
-  return { tree: rootNode.children.length ? rootNode : null, leaves, pages: seen.size, via: 'crawl' };
+  const { siteNameOf, detectLang } = await import('./catalog/index.mjs');
+  return { tree: rootNode.children.length ? rootNode : null, leaves, pages: seen.size, via: 'crawl',
+    siteName: siteNameOf(firstHtml, start.href), lang: detectLang(firstHtml, start.href) };
+}
+
+/**
+ * A crawl result in the same shape as discoverShopTree: bot-ready names (prefix + category),
+ * shortcuts and languages. Before 1.38.2 a crawled page kept the first link text that pointed at
+ * it, so a banner button became a watch called "J'en profite →".
+ */
+export async function shopFromCrawl(crawl, url, opts = {}) {
+  const { nameTree, siteNameOf, shopPrefix, urlLang, detectLang, isCallToAction, labelFromUrl } = await import('./catalog/index.mjs');
+  const siteName = opts.siteName || (crawl && crawl.siteName) || siteNameOf('', url);
+  const prefix = (opts.prefix || shopPrefix(siteName)).toUpperCase();
+  const lang = opts.lang || (crawl && crawl.lang) || detectLang('', url);
+  let id = 0;
+  const conv = (n) => ({
+    id: `k${++id}`, label: n.items > 0 && isCallToAction(n.name) ? labelFromUrl(n.url) : n.name, url: n.items > 0 ? n.url : null, count: n.items || undefined,
+    lang: n.items > 0 ? (urlLang(n.url) || lang) : undefined,
+    children: (n.children || []).map(conv),
+  });
+  const nodes = crawl && crawl.tree ? crawl.tree.children.map(conv) : [];
+  nameTree(nodes, { prefix, lang });
+  const langs = new Set();
+  const walk = (l) => { for (const n of l) { if (n.url) langs.add(n.lang); walk(n.children); } };
+  walk(nodes);
+  return { via: `crawl · ${crawl ? crawl.pages : 0} pages`, siteName, prefix, lang, langs: [...langs], nodes };
 }
 
 export async function discoverCollections(url) {
@@ -1040,7 +1079,12 @@ export async function checkSite(site, opts = {}) {
     if (opts.refreshVariants) {
       for (const p of site.products) { delete p.variantsAt; delete p.variantsFailedAt; delete p.variantsError; }
     }
-    await enrichVariants(site.products, opts.perRun || 1, authName);
+    // A newly added shop with 14 products and one ladder per check took 14 checks (≈70 h at 300 min)
+    // to show sizes — "sizes pending" for days. Products that never had a ladder are read up to 10
+    // per check (8 s apart); after that, one refresh per check keeps the 6 h TTL rolling.
+    const missing = site.products.filter((p) => p.url && !(p.variants && p.variants.length) && !p.variantsError).length;
+    const perRun = opts.perRun || (missing > 1 ? Math.min(missing, 10) : 1);
+    await enrichVariants(site.products, perRun, authName);
   }
 
   // Stock, after sizes were refreshed: this is what people actually wait for.
@@ -1114,5 +1158,5 @@ export async function discoverShopTree(url, opts = {}) {
     if (w && Array.isArray(w.body)) wooCategories = w.body;
   }
   const shop = discoverShop(html, `${origin}/`, { collections, wooCategories, prefix: opts.prefix, lang: opts.lang });
-  return { via: shop.via, siteName: shop.siteName, prefix: shop.prefix, lang: shop.lang, nodes: shop.nodes };
+  return { via: shop.via, siteName: shop.siteName, prefix: shop.prefix, lang: shop.lang, langs: shop.langs, nodes: shop.nodes };
 }

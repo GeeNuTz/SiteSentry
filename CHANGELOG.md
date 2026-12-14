@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.2] - 2026-12-14
+
+### 🔄 Engine sync with Madame Haze 1.38.2
+
+`watcher/lib/sites.mjs` and `watcher/lib/catalog/` are byte-identical to the bot's copies again: shop scan names and
+language groups, ten size ladders per check, richer stock events.
+
 ## [1.9.1] - 2026-12-13
 
 ### 🚀 One runtime, as the handover specifies

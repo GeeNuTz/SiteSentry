@@ -29,8 +29,12 @@ export function discoverShop(html, base, opts = {}) {
     if (countUrls(woo) > countUrls(nodes)) { nodes = woo; via = 'woo-categories'; }
   }
   if (opts.collections) { nodes = mergeShopifyCollections(nodes, opts.collections, base); via += '+collections.json'; }
+  // Untagged nodes are in the page's language; tagged ones (/en/…) keep their own.
+  const langs = new Set();
+  const tag = (list) => { for (const n of list) { if (n.url) { n.lang = n.lang || lang; langs.add(n.lang); } tag(n.children); } };
+  tag(nodes);
   nameTree(nodes, { prefix, lang });
-  return { siteName, prefix, lang, via, nodes, render: () => renderTree(nodes), plan: (ids, o = {}) => planWatches(nodes, ids, { siteName, lang, ...o }) };
+  return { siteName, prefix, lang, langs: [...langs], via, nodes, render: () => renderTree(nodes), plan: (ids, o = {}) => planWatches(nodes, ids, { siteName, lang, ...o }) };
 }
 
 function countUrls(list) { let n = 0; const w = (l) => { for (const x of l) { if (x.url) n += 1; w(x.children); } }; w(list); return n; }
