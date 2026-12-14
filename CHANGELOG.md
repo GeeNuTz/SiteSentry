@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.9.9] - 2026-12-14
+
+### 🛒 Shop filter pills are found (ggas.shop: Destillat, Extracts, Flowers, Hash, Limited Drop, Vape)
+
+**The bug.** The scan reads a shop's categories from its menu, and the menu reader only reads lists (`<ul><li>`).
+ggas.shop's menu is just Shop · My account · Custom Lab · Customkitchen. Its categories are a row of filter
+pills above the products (`/?gg_category=flowers#shop`), outside any list. So the scan found Custom Lab and
+Customkitchen and nothing else, and "Shop" was dropped because it points at the home page.
+
+**The fix.** After the menu, the scan also reads category links anywhere on the page:
+
+- plain links whose address carries a category (`?gg_category=…`, `?product_cat=…`, `/product-category/…`)
+- buttons that only carry a slug (`data-category="flowers"`), using the query key the shop uses elsewhere
+- a `<select name="gg_category">` or category radio buttons
+
+"All products" is skipped, because it is the whole shop. The pills hang under the shop's own **Shop** entry, so
+the tree reads *Shop → Destillat, Extracts, Flowers, Hash, Limited Drop, Vape*, plus Custom Lab and Customkitchen.
+One stray link (a banner) is not a filter row, so at least two are needed when the menu already has entries.
+Checked against the saved Golden Vibe and Leafgold pages: their trees are unchanged.
+
+Engine change (`lib/catalog/menu.mjs`, `lib/catalog/index.mjs`, +1 engine test), byte-identical with Madame Haze 1.38.9.
+
 ## [1.9.8] - 2026-12-14
 
 ### 📝 Every change to the site list is logged

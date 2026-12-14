@@ -234,6 +234,111 @@ export function cleanTree(raw, base) {
   return children.length === 1 && !children[0].url ? children[0].children : children;
 }
 
+// ---------------------------------------------------------------- 2b. category filters outside the menu
+//
+// Some shops keep the categories out of the <ul> menu: a row of filter pills above the products
+// (ggas.shop: "All products · Destillat · Extracts · Flowers · Hash …" under its "Shop" entry), as
+// plain <a> links, <button data-category="…">, radio inputs or a <select name="gg_category">.
+// The menu reader only reads lists, so the scan saw "Custom Lab" and "Customkitchen" and nothing else.
+
+const ALL_WORDS = /^(all|alle|tous|todos|tutti)(\s+(products?|produkte|artikel|les produits|nos produits|productos|prodotti|items|categories|kategorien))?$|^(show all|alles|tout|shop all|everything)$/i;
+const CAT_PATH = /\/(product-category|produkt-kategorie|kategorie|categorie-produit|categorie|category|categories|categoria|catalog)\/[^/?#]+/i;
+const DATA_CAT = /\bdata-(?:[\w-]*?)(category|categorie|kategorie|cat|filter|term|slug)\s*=\s*["']([^"']+)["']/i;
+
+function textOf(inner) {
+  return decode(String(inner || '').replace(/<(script|style|svg)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Category pages linked from anywhere on the page, not just the menu: [{ label, href }], canonical,
+ * same host, no "All products", no account/cart pages. Buttons and radios that only carry a slug
+ * become URLs with the query key the shop uses elsewhere (or the input/select's own name).
+ */
+export function categoryLinks(html, base) {
+  const host = hostOf(base);
+  const out = []; const seen = new Set();
+  let key = null;                                   // the shop's own query key, e.g. gg_category
+  const push = (label, href) => {
+    const h = href && canon(href, base);
+    if (!h || hostOf(h) !== host || seen.has(h)) return;
+    const u = new URL(h);
+    if (ACCOUNT_PATH.test(u.pathname) || PRODUCT_PATH.test(h)) return;
+    const q = categoryQuery(h);
+    if (!q && !CAT_PATH.test(u.pathname)) return;
+    const v = q ? u.searchParams.get(q) : '';
+    if (q && (!v || /^(all|alle|\*|0|-1)$/i.test(v))) return;          // "All products" is the whole shop
+    if (label && ALL_WORDS.test(label)) return;
+    seen.add(h);
+    out.push({ label: label || labelFromUrl(h) || v, href: h });
+  };
+  const body = String(html || '').replace(/<head\b[\s\S]*?<\/head>/i, '').replace(/<(script|style|template|noscript)\b[\s\S]*?<\/\1>/gi, ' ');
+  // 1. plain links
+  for (const m of body.matchAll(/<a\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/a>/gi)) {
+    const href = (m[1].match(/\bhref\s*=\s*["']([^"']*)["']/i) || [])[1];
+    if (!href || /^(#|javascript:|mailto:|tel:)/i.test(href)) continue;
+    const abs = canon(decode(href), base);
+    const q = abs && categoryQuery(abs);
+    if (q && !key) key = q;
+    push(textOf(m[2]) || (m[1].match(/\b(?:title|aria-label)\s*=\s*["']([^"']+)["']/i) || [])[1] || '', decode(href));
+  }
+  // 2. <select name="gg_category"><option value="flowers">Flowers</option>
+  for (const m of body.matchAll(/<select\b[^>]*\bname\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/select>/gi)) {
+    if (!categoryQuery(`https://x.test/?${m[1]}=1`)) continue;
+    key = key || m[1];
+    for (const o of m[2].matchAll(/<option\b[^>]*\bvalue\s*=\s*["']([^"']*)["'][^>]*>([\s\S]*?)<\/option>/gi)) {
+      if (o[1]) push(textOf(o[2]), `/?${m[1]}=${encodeURIComponent(decode(o[1]))}`);
+    }
+  }
+  // 3. <input type="radio" name="gg_category" value="flowers"> with its <label>
+  for (const m of body.matchAll(/<input\b([^>]*)>([\s\S]{0,300}?)(?=<input\b|<\/(?:label|li|div|form)>)/gi)) {
+    const name = (m[1].match(/\bname\s*=\s*["']([^"']+)["']/i) || [])[1];
+    const value = (m[1].match(/\bvalue\s*=\s*["']([^"']*)["']/i) || [])[1];
+    if (!name || !value || !/type\s*=\s*["']?(radio|checkbox)/i.test(m[1]) || !categoryQuery(`https://x.test/?${name}=1`)) continue;
+    key = key || name;
+    push(textOf(m[2]), `/?${name}=${encodeURIComponent(decode(value))}`);
+  }
+  // 4. <button data-category="flowers">Flowers</button> — a slug only; needs the shop's query key
+  for (const m of body.matchAll(/<(button|li|span|label|div)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+    const d = m[2].match(DATA_CAT);
+    if (!d) continue;
+    const slug = decode(d[2]).trim();
+    const rest = body.slice(m.index + m[0].length, m.index + m[0].length + 400);
+    const end = rest.search(new RegExp(`</${m[1]}>`, 'i'));
+    const label = textOf(end >= 0 ? rest.slice(0, end) : '');
+    if (!slug || /^(all|alle|\*|0|-1)$/i.test(slug) || /^https?:/i.test(slug) || label.length > 40) continue;
+    const k = key || (/category|categorie|kategorie|cat/i.test(d[1]) ? (m[2].match(/\bdata-([\w-]*?(?:category|categorie|kategorie|cat))\s*=/i) || [])[1].replace(/-/g, '_') : null);
+    if (k) push(label, `/?${k}=${encodeURIComponent(slug)}`);
+  }
+  return out;
+}
+
+/**
+ * Add the category pages the menu did not show. They hang under the menu entry that points at the
+ * shop page itself ("Shop" on ggas.shop, dropped by cleanTree because it is the home page), or under
+ * a "Shop" group when there is none.
+ */
+export function addCategoryLinks(nodes, raw, html, base) {
+  const have = new Set();
+  const walk = (l) => { for (const n of l) { if (n.url) have.add(n.url); walk(n.children); } };
+  walk(nodes);
+  const extra = categoryLinks(html, base).filter((x) => !have.has(x.href));
+  // one stray link (a banner, a breadcrumb) is not a filter row; a real row has several
+  if (!extra.length || (nodes.length && extra.length < 2)) return nodes;
+  // the shop entry: a top-level menu link to "/" (or /shop) that is not called "Home"
+  let label = '';
+  for (const c of (raw && raw.children) || []) {
+    const h = c.href && canon(c.href, base);
+    if (!h || hostOf(h) !== hostOf(base)) continue;
+    const p = new URL(h).pathname;
+    if ((p === '/' || /^\/(shop|boutique|store|produkte|products|alle-produkte)$/i.test(p)) && !categoryQuery(h) && !/^(home|start|accueil|startseite|inicio)$/i.test(cleanLabel(c.label))) { label = cleanLabel(c.label); break; }
+  }
+  let id = 0;
+  const kids = extra.map((x) => ({ id: `c${++id}`, label: cleanLabel(x.label), url: x.href, children: [], lang: urlLang(x.href) }));
+  // When the menu found nothing at all, the filters are the tree.
+  if (!nodes.length) return kids;
+  return [{ id: 'cshop', label: label || 'Shop', url: null, children: kids }, ...nodes];
+}
+
 // ---------------------------------------------------------------- 3. platform data
 
 /** Attach Shopify collection counts and add collections the menu does not show. */

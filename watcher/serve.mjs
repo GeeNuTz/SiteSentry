@@ -348,7 +348,7 @@ a{color:inherit}
 <main>
   <div class="card">
     <b>Add a shop</b>
-    <p class="muted" style="margin:4px 0 10px">Paste the shop's address. SiteSentry reads its own menu (plus Shopify collections or WooCommerce
+    <p class="muted" style="margin:4px 0 10px">Paste the shop's address. SiteSentry reads its own menu and category filter buttons (plus Shopify collections or WooCommerce
       categories) and shows the categories as a tree, named the same way everywhere: <b>GV Flower Δ-9 (fleurs)</b>. A ticked category
       already covers everything under it. Shops behind a login (ggas.shop) are scanned and checked with their saved login, from
       <b>Settings → Site logins</b>. Nothing is tracked until you press Track.</p>

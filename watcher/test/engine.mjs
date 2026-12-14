@@ -259,6 +259,31 @@ test('a login wall is reported as such, and query-string categories survive the 
   assert.ok(!urls.some((u) => /mein-konto/.test(u)), 'the account page is never a category');
 });
 
+// ---------------------------------------------------------------- 1.38.9: filter pills outside the menu (ggas.shop)
+test('category filter pills outside the menu are found, under the "Shop" entry', async () => {
+  const { discoverShop } = await import('../lib/catalog/index.mjs');
+  const nav = '<header><nav><ul><li><a href="https://gate.test/#shop">Shop</a></li><li><a href="/mein-konto/">My account</a></li><li><a href="/custom-lab/">Custom Lab</a></li><li><a href="/customkitchen/">Customkitchen</a></li></ul></nav></header>';
+  const names = (nodes) => nodes.flatMap((n) => [n, ...n.children]).filter((n) => n.url).map((n) => n.url);
+  // 1. plain links in a div
+  const pills = '<div class="gg-pills"><a class="pill active" href="https://gate.test/#shop">All products</a><a class="pill" href="https://gate.test/?gg_category=destillat#shop">Destillat</a><a class="pill" href="https://gate.test/?gg_category=extracts#shop"><span>Extracts</span></a><a class="pill" href="/?gg_category=flowers#shop">Flowers</a><a class="pill" href="?gg_category=hash#shop">Hash</a></div>';
+  let shop = discoverShop(`<html lang="en"><body>${nav}${pills}</body></html>`, 'https://gate.test/');
+  const group = shop.nodes.find((n) => n.label === 'Shop');
+  assert.ok(group, 'the pills hang under the shop\'s own "Shop" entry');
+  assert.deepEqual(group.children.map((c) => c.url), ['https://gate.test/?gg_category=destillat', 'https://gate.test/?gg_category=extracts', 'https://gate.test/?gg_category=flowers', 'https://gate.test/?gg_category=hash']);
+  assert.ok(names(shop.nodes).includes('https://gate.test/custom-lab'), 'the menu entries stay');
+  assert.ok(!names(shop.nodes).some((u) => /mein-konto/.test(u)));
+  // 2. buttons with only a slug: the query key comes from a link on the page
+  const buttons = '<a href="/?gg_category=vape">Vape</a><div class="f"><button data-category="all">All products</button><button data-category="flowers">Flowers</button><button data-category="hash">Hash</button></div>';
+  shop = discoverShop(`<html><body>${nav}${buttons}</body></html>`, 'https://gate.test/');
+  assert.deepEqual(names(shop.nodes).filter((u) => /gg_category/.test(u)).sort(), ['https://gate.test/?gg_category=flowers', 'https://gate.test/?gg_category=hash', 'https://gate.test/?gg_category=vape']);
+  // 3. a <select name="gg_category">
+  shop = discoverShop(`<html><body>${nav}<select name="gg_category"><option value="">All products</option><option value="flowers">Flowers</option><option value="hash">Hash</option></select></body></html>`, 'https://gate.test/');
+  assert.deepEqual(names(shop.nodes).filter((u) => /gg_category/.test(u)), ['https://gate.test/?gg_category=flowers', 'https://gate.test/?gg_category=hash']);
+  // one stray link is not a filter row
+  shop = discoverShop(`<html><body>${nav}<p><a href="/?gg_category=flowers">see our flowers</a></p></body></html>`, 'https://gate.test/');
+  assert.ok(!shop.nodes.some((n) => n.label === 'Shop'));
+});
+
 // ---------------------------------------------------------------- 1.38.8: removed sites are remembered
 test('a removed site comes back with its products, id and sold-out memory when its page is added again', () => {
   const data = { sites: [] };

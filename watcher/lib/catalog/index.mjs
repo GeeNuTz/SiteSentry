@@ -1,5 +1,5 @@
 // Catalog brain: one call from "a shop's home page" to "a named category tree to tick".
-import { menuTree, cleanTree, mergeShopifyCollections, treeFromWooCategories, nameTree, siteNameOf, shopPrefix, planWatches, renderTree } from './menu.mjs';
+import { menuTree, cleanTree, addCategoryLinks, mergeShopifyCollections, treeFromWooCategories, nameTree, siteNameOf, shopPrefix, planWatches, renderTree } from './menu.mjs';
 import { detectLang } from './classify.mjs';
 
 export * from './menu.mjs';
@@ -21,7 +21,8 @@ export function discoverShop(html, base, opts = {}) {
   const prefix = (opts.prefix || shopPrefix(siteName)).toUpperCase();
   const lang = opts.lang || detectLang(html, base);
 
-  let nodes = cleanTree(menuTree(html, base), base);
+  const raw = menuTree(html, base);
+  let nodes = addCategoryLinks(cleanTree(raw, base), raw, html, base);
   let via = 'menu';
   if (opts.wooCategories && opts.wooCategories.length) {
     const woo = treeFromWooCategories(opts.wooCategories, base);
