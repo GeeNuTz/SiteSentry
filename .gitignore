@@ -1,0 +1,14 @@
+node_modules/
+**/.env
+.env
+watcher/state.json
+watcher/monitors.json
+dist/
+*.log
+watcher/data/
+
+# 1.6 runtime
+watcher/.auth.json
+**/*.bak
+watcher/data/
+desktop/dist/

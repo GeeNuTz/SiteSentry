@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SiteSentry
+Comment=Watch shops for new items, sizes and stock
+Exec=sh -c 'cd "$(dirname "$1")" && exec node watcher/serve.mjs --open' _ %k
+Icon=utilities-system-monitor
+Terminal=true
+Categories=Utility;Network;

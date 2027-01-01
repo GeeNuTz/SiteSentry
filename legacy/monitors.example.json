@@ -1,0 +1,11 @@
+{
+  "monitors": [
+    {
+      "id": "example-shop",
+      "url": "https://example.com/shop",
+      "name": "Example Shop",
+      "intervalMinutes": 30,
+      "enabled": true
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "name": "SiteSentry",
+  "description": "Monitor shop pages for new products, removals and price changes; the watcher notifies your phone.",
+  "requestFramePermissions": []
+}
